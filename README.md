@@ -26,12 +26,74 @@ fine-tuned DINO (D, person 3).
 Best so far: DINO ViT-S/16 at 20.5% one-shot and 38.1% ten-shot accuracy over 11 classes (chance 9%).
 See [REPORT.md](REPORT.md) for every table and the findings.
 
-## Setup
+## How to continue
 
-Use a native arm64 Python on Apple Silicon (the x86 `/usr/local` Python only gets an old torch).
+Every command below runs from the project folder with `PY=.venv/bin/python`.
+
+### A. Add pretrained DoRA (B): do this next
+
+1. Ask persons 1–2 which DoRA checkpoint they fine-tune from (100 or 300 epochs). B must be the same
+   one, or B vs C won't show what fine-tuning adds.
+2. Download it in a browser (Google Drive blocks scripted downloads):
+   - 100 epochs: https://drive.google.com/file/d/1lkgfwyWWpzG0jKbn8h3zNhZJYxJOjqnN/view
+   - 300 epochs: https://drive.google.com/file/d/1wo90aVHcIBVvkkI3hDDf--Hz7aCNCqg2/view
+3. Save it as `checkpoints/dora_venice_100ep.pth` (or `dora_venice_300ep.pth`).
+4. Run:
+   ```bash
+   $PY src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
+   $PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
+   ```
+5. Check the new `B` rows in `runs/main/results/summary.csv` and the new t-SNE panel, then add them to
+   `REPORT.md` and push.
+
+### B. When the fine-tuned checkpoints arrive (C, D)
 
 ```bash
-/opt/homebrew/bin/python3.14 -m venv .venv
+$PY src/extract.py --ext C --ckpt checkpoints/<persons 1-2 file>.pth
+$PY src/extract.py --ext D --ckpt checkpoints/<person 3 file>.pth
+$PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
+```
+
+- Every model is scored on the same reference images (`episodes.json`), so the comparison is fair.
+- The checkpoint must be a ViT-S/16. `teacher` weights and `module.`/`backbone.` prefixes are handled.
+- If loading stops with "weights missing from checkpoint", ask the owner how the file was saved.
+
+### C. Starting from a fresh clone (another computer)
+
+Images and features are not in git. `run_experiments.py`, `tsne.py` and `neighbours.py` only use
+models whose features are on disk, **and they overwrite the result files**. Rebuild the features of
+every model first, or the old models drop out of `summary.csv`.
+
+```bash
+# 1. Setup and metadata: see "Setup" below
+$PY src/download.py                                  # images in images.csv, ~1.2 GB
+for E in H R1 R2 A; do $PY src/extract.py --ext $E; done
+# 2. then B, C, D as in A and B above
+```
+
+### D. Person 5: predict animals in your own test set
+
+Only "Setup" below is needed. Images download automatically.
+
+```bash
+$PY src/classify.py --images my_test.csv --ext A                     # one-shot
+$PY src/classify.py --images my_test.csv --ext A --k 5               # few-shot
+$PY src/classify.py --images my_test.csv --ext C --ckpt checkpoints/<file>.pth
+```
+
+- `my_test.csv` needs a `file_name` column of CCT file names. A `label` column is optional and is
+  filled in from CCT.
+- Output: `runs/main/results/classify_<model>_k<k>.csv`, one row per image with the prediction, the
+  top-5 scores and the day/night and near/far labels.
+- The script also prints accuracy split by day/night and near/far.
+
+## Setup
+
+Use Python 3.10 or newer. On Apple Silicon, use a native arm64 Python such as Homebrew's: an x86
+Python under Rosetta only gets an old torch. This project was run with Python 3.14 and torch 2.15.
+
+```bash
+python3 -m venv .venv        # here: /opt/homebrew/bin/python3.14 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
@@ -48,7 +110,10 @@ curl -LO https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/
 Images (`data/images/`) and features (`runs/main/features/`) are not in git either.
 `src/download.py` fetches the images listed in `runs/main/images.csv`, and `src/extract.py` rebuilds the features.
 
-## Run
+## Full pipeline (already run, for reference)
+
+Steps 1–3 are final: `runs/main/images.csv` and `episodes.json` are in git. Don't rerun them,
+or the image list and reference draws can change.
 
 ```bash
 PY=.venv/bin/python
@@ -83,23 +148,7 @@ $PY src/classify.py --images my_photos/ --ext A               # a folder of imag
 - It prints accuracy split by day/night and near/far.
 - `$PY src/classify.py --help` shows every option.
 
-The pretrained DoRA checkpoints are on Google Drive, which blocks scripted downloads. Download one in a
-browser from the DoRA repo (https://github.com/shashankvkt/DoRA_ICLR24, "Pretrained models"):
-WT-Venice 100 epochs `1lkgfwyWWpzG0jKbn8h3zNhZJYxJOjqnN`, 300 epochs `1wo90aVHcIBVvkkI3hDDf--Hz7aCNCqg2`.
-Save it under `checkpoints/`.
-
 Add `--run smoke` with small sizes to test the whole chain quickly.
-
-When the fine-tuned checkpoints arrive, only step 4 is new:
-
-```bash
-$PY src/extract.py --ext C --ckpt <persons 1-2 checkpoint>
-$PY src/extract.py --ext D --ckpt <person 3 checkpoint>
-$PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
-```
-
-`run_experiments.py` reuses `runs/main/episodes.json`, so new extractors are scored on exactly
-the same support picks as the old ones.
 
 ## Extractors
 

@@ -89,6 +89,7 @@ def reference_images(args):
     episodes = json.load(open(run_dir("main") / "episodes.json"))
     picks = episodes["E12"]["support"][str(args.k)][0]  # episode 0: one list of image ids per class
     rows = index.loc[[i for class_ids in picks for i in class_ids]]
+    download_missing(rows.file_name)  # a fresh clone has no images yet
     return pd.DataFrame(dict(path=[str(IMAGES / f) for f in rows.file_name],
                              file_name=rows.file_name.to_numpy(), label=rows.label.to_numpy()))
 
