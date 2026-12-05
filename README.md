@@ -1,0 +1,164 @@
+# Task 3: one-shot and few-shot animal classifier
+
+Prototype classification on frozen backbone features, tested on Caltech Camera Traps (CCT).
+No training happens here: each class prototype is the mean of its reference images' features,
+and prediction is cosine similarity against every prototype.
+
+- **Results and findings:** [REPORT.md](REPORT.md)
+- **Plan page:** https://claude.ai/artifact/S5UZH1tTzsThP2zdB9U6gp
+
+## Status
+
+Job description: see [REPORT.md](REPORT.md#job-description).
+
+| Job (งาน3) | Status | Where |
+|---|---|---|
+| One-shot: 1 reference image per species → prototype → cosine similarity → animal name, any model, no training | ✅ Done | `src/protonet.py`, `src/classify.py --k 1` |
+| Few-shot: several reference images averaged into a prototype | ✅ Done | `src/classify.py --k 5` |
+| Day/night (กลางวัน/คืน) and near/far (ใกล้/ไกล) labels on test images | ✅ Done | `ir`, `night`, `near` columns |
+| t-SNE coloured by species | ✅ Done | `src/tsne.py` |
+| Extra: 2 × 2 day/night and near/far experiments | ✅ Done | `src/run_experiments.py` (E3, E4) |
+
+Run so far with HOG (H), ResNet-50 supervised (R1), DINO ResNet-50 (R2) and DINO ViT-S/16 (A).
+Waiting on checkpoints: pretrained DoRA (B, manual download), fine-tuned DoRA (C, persons 1–2) and
+fine-tuned DINO (D, person 3).
+
+Best so far: DINO ViT-S/16 at 20.5% one-shot and 38.1% ten-shot accuracy over 11 classes (chance 9%).
+See [REPORT.md](REPORT.md) for every table and the findings.
+
+## Setup
+
+Use a native arm64 Python on Apple Silicon (the x86 `/usr/local` Python only gets an old torch).
+
+```bash
+/opt/homebrew/bin/python3.14 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+CCT metadata goes in `data/meta/` (not in git, about 160 MB):
+
+```bash
+mkdir -p data/meta && cd data/meta
+curl -LO https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/labels/caltech_camera_traps.json.zip
+unzip caltech_camera_traps.json.zip     # -> caltech_images_20210113.json
+curl -LO https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/labels/caltech_bboxes_20200316.json
+curl -LO https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/CaltechCameraTrapsSplits_v0.json
+```
+
+Images (`data/images/`) and features (`runs/main/features/`) are not in git either.
+`src/download.py` fetches the images listed in `runs/main/images.csv`, and `src/extract.py` rebuilds the features.
+
+## Run
+
+```bash
+PY=.venv/bin/python
+$PY src/build_lists.py        # 1. choose images from metadata -> runs/main/images.csv
+$PY src/download.py           # 2. download only those images -> data/images/
+$PY src/check_night.py        # 3. fix day/night labels from the image itself
+$PY src/extract.py --ext H    # 4. features, one file per extractor
+$PY src/extract.py --ext R1
+$PY src/extract.py --ext R2
+$PY src/extract.py --ext A
+$PY src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
+$PY src/run_experiments.py    # 5. E1-E4 -> runs/main/results/
+$PY src/tsne.py               # 6. t-SNE figures -> runs/main/results/
+$PY src/neighbours.py         # 7. nearest-neighbour check: camera vs species
+```
+
+## Predict animals in any images (for Task 4)
+
+`src/classify.py` runs the whole chain on any images with any model: reference images → prototypes;
+each image → features → cosine similarity → animal name, plus day/night and near/far labels.
+
+```bash
+$PY src/classify.py --images test.csv --ext A                 # one-shot, DINO ViT-S/16
+$PY src/classify.py --images test.csv --ext A --k 5           # few-shot, 5 reference images per species
+$PY src/classify.py --images test.csv --ext C --ckpt <file>   # any checkpoint
+$PY src/classify.py --images my_photos/ --ext A               # a folder of images
+```
+
+- `--images`: a CSV with `file_name` (CCT; missing images are downloaded) or `path`, plus an optional `label`, or a folder.
+- Reference images default to the same draw for every model. Use `--support <csv>` for your own, or `--bank <npz>` to reuse saved prototypes.
+- Output: `runs/main/results/classify_<ID>_k<k>.csv`, with `pred`, `correct`, `top1`–`top5`, `score1`–`score5`, `ir`, `night`, `box_frac` and `near` per image, plus the prototype bank `..._bank.npz`.
+- It prints accuracy split by day/night and near/far.
+- `$PY src/classify.py --help` shows every option.
+
+The pretrained DoRA checkpoints are on Google Drive, which blocks scripted downloads. Download one in a
+browser from the DoRA repo (https://github.com/shashankvkt/DoRA_ICLR24, "Pretrained models"):
+WT-Venice 100 epochs `1lkgfwyWWpzG0jKbn8h3zNhZJYxJOjqnN`, 300 epochs `1wo90aVHcIBVvkkI3hDDf--Hz7aCNCqg2`.
+Save it under `checkpoints/`.
+
+Add `--run smoke` with small sizes to test the whole chain quickly.
+
+When the fine-tuned checkpoints arrive, only step 4 is new:
+
+```bash
+$PY src/extract.py --ext C --ckpt <persons 1-2 checkpoint>
+$PY src/extract.py --ext D --ckpt <person 3 checkpoint>
+$PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
+```
+
+`run_experiments.py` reuses `runs/main/episodes.json`, so new extractors are scored on exactly
+the same support picks as the old ones.
+
+## Extractors
+
+| ID | Extractor | Source |
+|---|---|---|
+| H | HOG, 128x128 grayscale, 8100-d | scikit-image |
+| R1 | ResNet-50, ImageNet supervised, 2048-d | torchvision |
+| R2 | DINO ResNet-50, self-supervised, 2048-d | `torch.hub` facebookresearch/dino |
+| A | DINO ViT-S/16, self-supervised on images, 384-d | `torch.hub` facebookresearch/dino |
+| B / B300 | DoRA ViT-S/16, WT-Venice 100 / 300 epochs | DoRA repo (Google Drive, download by hand) |
+| C | DoRA fine-tuned on MammalNet | persons 1-2 |
+| D | DINO fine-tuned | person 3 |
+
+All torch extractors get the same input: plain resize to 224x224 (no centre crop) and ImageNet
+mean/std. Features are L2-normalized. R1 has seen labelled ImageNet examples of some of these
+species (coyote, grey fox, skunk), so treat it as a supervised reference, not a fair rival.
+
+Checkpoints for B-D are loaded with `teacher` weights when present, `module.`/`backbone.`
+prefixes stripped and `head.*` dropped. Loading stops with an error if any ViT weight is missing.
+
+## Data choices
+
+- 11 classes: coyote, deer, rabbit, opossum, raccoon, bobcat, dog, squirrel, cat, skunk, fox.
+- Full CCT, recommended location split: support from the 100 train locations, all queries from
+  the 40 val locations (no shared cameras).
+- Images with exactly one of the 11 species and a bounding box; one random frame per `seq_id`.
+- Near/far: largest box area / image area, split at each class's median over all boxed images.
+- Day/night: night = infrared (R = G = B) **or** a night hour (before 06:00 or from 18:00).
+  The hour alone is wrong for some cameras (12:xx AM stored as hour 12), and white-flash
+  cameras take colour photos at night.
+
+## Experiments
+
+| ID | What | Support (train) | Query (val) |
+|---|---|---|---|
+| E1 | One-shot | 1 per class | `test_candidate` (50 per class) |
+| E2 | Few-shot, k = 1, 5, 10 | k per class | `test_candidate` |
+| E3 | Day/night 2x2, k = 1, 5 | from day or night | 20 per class per cell from `e3_query` |
+| E4 | Near/far 2x2, k = 1, 5 | from near or far | 20 per class per cell from `e4_query` |
+| E5 | t-SNE | prototypes from all support images | `test_candidate` |
+
+Each setting runs 100 random support draws (fixed seed) and reports mean ± std. E1/E2 are also
+reported with SimpleShot centering (CL2N). Classes without 20 query images and 5 support images
+in every cell of E3/E4 are left out of that experiment, and the script prints which.
+
+## Outputs (`runs/main/`)
+
+| File | What |
+|---|---|
+| `images.csv` | Every image used, with label, split, role flags, day/night, near/far |
+| `support.csv`, `test_candidate.csv`, `e3_query.csv`, `e4_query.csv` | Same, one file per role |
+| `episodes.json` | The fixed support draws for every experiment |
+| `features/feats_<ID>.npz` | Features per extractor: `feats`, `image_ids` (same row order as `images.csv`), `ckpt`. Not in git |
+| `results/summary.csv` | Accuracy mean ± std per extractor, experiment, k and cell |
+| `results/per_class.csv` | E1/E2 accuracy per class |
+| `results/predictions_test.csv` | Top-5 names and scores per test image (episode 0), for error analysis |
+| `results/neighbours.csv` | How often an image's nearest neighbour shares its camera, species or day/night |
+| `results/classify_<ID>_k<k>.csv` | Output of `src/classify.py`: prediction and labels per image (+ `_bank.npz`) |
+| `results/banks/*.npz` | Saved prototype banks (`load_bank` / `predict` in `src/protonet.py`) |
+| `results/tsne_species.png`, `results/tsne_daynight.png` | t-SNE figures |
+
+`test_candidate.csv` is a candidate pool. Person 5 owns the final test set.

@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+data/images/
+data/meta/
+checkpoints/
+runs/*/features/
+runs/smoke/
+.DS_Store
