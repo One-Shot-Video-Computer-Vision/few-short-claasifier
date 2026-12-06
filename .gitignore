@@ -28,3 +28,9 @@ outputs/dora_readme.md
 !outputs/testset/
 !outputs/*.csv
 !outputs/results/
+
+# delivery bundles: multi-GB tars, shared over Drive, never in git
+deliver/*.tar
+deliver/*/*.tar
+deliver/*/*.csv
+mammalnet_frames_full/
