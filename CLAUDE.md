@@ -433,6 +433,25 @@ assuming the locals dominate predicted 6-7 GiB at batch 16; the real figure is
 `--local_crops_number` is nearly useless (6 -> 4 saves ~11%, not the ~40% a
 locals-dominated count implies).
 
+**Then an L4 OOMed too, which showed that reading was still wrong.** Batch 16
+died on a T4 with 13.06 GiB allocated and on an L4 (22.03 GiB) with 19.89 GiB
+allocated, in `attn.softmax`. Neither figure is the requirement: both are where
+that card ran out, so "batch 16 needs 13.06 GiB" was never a measurement.
+Section 11.4 already held the number to calibrate against -- the paper used
+**batch 6-16 on 32-80 GB cards** -- and batch 16 on 22 GiB was never going to
+work.
+
+The second reason it is this heavy is in `Attention.forward`, which computes
+attention by hand as `(q @ k.transpose(-2,-1)).softmax(-1)` and **returns
+`attn, q, k`** because MOT needs them to track objects. So the full N x N
+attention matrix is materialised and kept for backward in all 12 blocks, where
+an ordinary ViT would call `scaled_dot_product_attention` and never build it.
+That is upstream behaviour, not a setting, and it cannot be configured away.
+
+**Settled: `--batch_size_per_gpu 8`**, which is linear in memory and so lands
+near 10-12 GiB. It costs no wall-clock -- half the work per step, twice the
+steps -- and A' must use 8 as well.
+
 For comparison, DINO sees 2x197 + 6x37 = **616 tokens** per sample, there being
 no frame dimension and its locals being 96 px: **11.6x lighter**. So A' fits in
 ~1.1 GiB at batch 16 and finishes in well under an hour on a T4, while C needs
