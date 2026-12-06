@@ -1,213 +1,182 @@
-# Task 3: one-shot and few-shot animal classifier
+# One-shot wildlife recognition with a video-fine-tuned backbone
 
-Prototype classification on frozen backbone features, tested on Caltech Camera Traps (CCT).
-No training happens here: each class prototype is the mean of its reference images' features,
-and prediction is cosine similarity against every prototype.
+Capstone project, team of 5. Deadline **10 December 2026**.
 
-- **Results and findings:** [REPORT.md](REPORT.md)
-- **Plan page:** https://claude.ai/artifact/S5UZH1tTzsThP2zdB9U6gp
+**Research question:** does fine-tuning a video self-supervised ViT (DoRA) on
+unlabelled wildlife video improve **one-shot** species classification on
+camera-trap images under domain shift?
+
+One-shot means one reference image per species. Nothing is trained on labels at
+any point: a frozen backbone turns each reference into a prototype, and a new
+image is classified by cosine similarity to the 11 prototypes. The only training
+in the project is self-supervised fine-tuning of the backbone on video.
+
+| | |
+|---|---|
+| Fine-tuning data | MammalNet trimmed clips (YouTube), 429 clips, 9.37 h, 8 species |
+| Test data | Caltech Camera Traps, 11 species, 140 camera locations |
+| Domain shift studied | different camera / background, day vs night (infrared), near vs far |
+| Architecture | ViT-S/16 throughout, 384-d features |
+
+## Models compared
+
+| ID | Model | Init | Fine-tuned on | Owner | State |
+|----|-------|------|---------------|-------|-------|
+| **A** | DINO ViT-S/16, ImageNet | -- | nothing | -- | done |
+| **C** | DoRA fine-tuned on wildlife video | A | MammalNet **clips** | Task 1 | **needs a GPU run** |
+| **D** (= A') | DINO fine-tuned on the same frames | A | MammalNet **frames** | Task 2 | **needs a GPU run** |
+| ~~B~~ | DoRA pretrained on WT-Venice | -- | -- | -- | **unobtainable, see below** |
+
+C vs A answers the research question. C vs D isolates the DoRA claim: video
+method against image method, identical data, identical initialisation.
+
+Also run as references by Task 3: HOG (H), supervised ResNet-50 (R1) and
+DINO ResNet-50 (R2).
+
+## Read this first: model B cannot be downloaded
+
+All four DoRA checkpoints the upstream repo lists return **HTTP 404**, from both
+`/uc?export=download` and `/file/d/<id>/view`. This is not Google Drive blocking
+scripts -- a browser gets 404 too. There is no HuggingFace mirror, and the repo
+has had no commit since 17 May 2024.
+
+**[README_task3.md](README_task3.md) section A still says "Add pretrained DoRA
+(B): do this next" and gives two of those dead links. That step cannot be
+completed.** Reproducing B ourselves is also closed off: the released Venice
+video is reported broken (blank after 1h50m of 3h40m), a commenter measured
+2-3 days per epoch at the default 100 epochs, and nobody in the issue tracker
+has reproduced the paper's numbers.
+
+So the planned "C vs B = effect of fine-tuning" axis is gone. The replacement,
+in [CLAUDE.md](CLAUDE.md) section 11.2, is to initialise both fine-tuned models
+from DINO-ImageNet, which downloads fine. That is arguably a cleaner design than
+the original, because B confounded the method with its pretraining corpus
+(Venice street video), whereas A -> {C, D} varies one thing at a time.
+**This needs the team's agreement**; it is one `--pretrained_weights` path.
 
 ## Status
 
-Job description: see [REPORT.md](REPORT.md#job-description).
-
-| Job (งาน3) | Status | Where |
-|---|---|---|
-| One-shot: 1 reference image per species → prototype → cosine similarity → animal name, any model, no training | ✅ Done | `src/protonet.py`, `src/classify.py --k 1` |
-| Few-shot: several reference images averaged into a prototype | ✅ Done | `src/classify.py --k 5` |
-| Day/night (กลางวัน/คืน) and near/far (ใกล้/ไกล) labels on test images | ✅ Done | `ir`, `night`, `near` columns |
-| t-SNE coloured by species | ✅ Done | `src/tsne.py` |
-| Extra: 2 × 2 day/night and near/far experiments | ✅ Done | `src/run_experiments.py` (E3, E4) |
-
-Run so far with HOG (H), ResNet-50 supervised (R1), DINO ResNet-50 (R2) and DINO ViT-S/16 (A).
-Waiting on checkpoints: pretrained DoRA (B, manual download), fine-tuned DoRA (C, persons 1–2) and
-fine-tuned DINO (D, person 3).
-
-Best so far: DINO ViT-S/16 at 20.5% one-shot and 38.1% ten-shot accuracy over 11 classes (chance 9%).
-See [REPORT.md](REPORT.md) for every table and the findings.
-
-## How to continue
-
-Every command below runs from the project folder with `PY=.venv/bin/python`.
-
-### A. Add pretrained DoRA (B): do this next
-
-1. Ask persons 1–2 which DoRA checkpoint they fine-tune from (100 or 300 epochs). B must be the same
-   one, or B vs C won't show what fine-tuning adds.
-2. Download it in a browser (Google Drive blocks scripted downloads):
-   - 100 epochs: https://drive.google.com/file/d/1lkgfwyWWpzG0jKbn8h3zNhZJYxJOjqnN/view
-   - 300 epochs: https://drive.google.com/file/d/1wo90aVHcIBVvkkI3hDDf--Hz7aCNCqg2/view
-3. Save it as `checkpoints/dora_venice_100ep.pth` (or `dora_venice_300ep.pth`).
-4. Run:
-   ```bash
-   $PY src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
-   $PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
-   ```
-5. Check the new `B` rows in `runs/main/results/summary.csv` and the new t-SNE panel, then add them to
-   `REPORT.md` and push.
-
-### B. When the fine-tuned checkpoints arrive (C, D)
-
-```bash
-$PY src/extract.py --ext C --ckpt checkpoints/<persons 1-2 file>.pth
-$PY src/extract.py --ext D --ckpt checkpoints/<person 3 file>.pth
-$PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
-```
-
-- Every model is scored on the same reference images (`episodes.json`), so the comparison is fair.
-- The checkpoint must be a ViT-S/16. `teacher` weights and `module.`/`backbone.` prefixes are handled.
-- If loading stops with "weights missing from checkpoint", ask the owner how the file was saved.
-
-### C. Starting from a fresh clone (another computer)
-
-Images and features are not in git. `run_experiments.py`, `tsne.py` and `neighbours.py` only use
-models whose features are on disk, **and they overwrite the result files**. Rebuild the features of
-every model first, or the old models drop out of `summary.csv`.
-
-```bash
-# 1. Setup and metadata: see "Setup" below
-$PY src/download.py                                  # images in images.csv, ~1.2 GB
-for E in H R1 R2 A; do $PY src/extract.py --ext $E; done
-# 2. then B, C, D as in A and B above
-```
-
-### D. Person 5: predict animals in your own test set
-
-Only "Setup" below is needed. Images download automatically.
-
-```bash
-$PY src/classify.py --images my_test.csv --ext A                     # one-shot
-$PY src/classify.py --images my_test.csv --ext A --k 5               # few-shot
-$PY src/classify.py --images my_test.csv --ext C --ckpt checkpoints/<file>.pth
-```
-
-- `my_test.csv` needs a `file_name` column of CCT file names. A `label` column is optional and is
-  filled in from CCT.
-- Output: `runs/main/results/classify_<model>_k<k>.csv`, one row per image with the prediction, the
-  top-5 scores and the day/night and near/far labels.
-- The script also prints accuracy split by day/night and near/far.
-
-## Setup
-
-Use Python 3.10 or newer. On Apple Silicon, use a native arm64 Python such as Homebrew's: an x86
-Python under Rosetta only gets an old torch. This project was run with Python 3.14 and torch 2.15.
-
-```bash
-python3 -m venv .venv        # here: /opt/homebrew/bin/python3.14 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-```
-
-CCT metadata goes in `data/meta/` (not in git, about 160 MB):
-
-```bash
-mkdir -p data/meta && cd data/meta
-curl -LO https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/labels/caltech_camera_traps.json.zip
-unzip caltech_camera_traps.json.zip     # -> caltech_images_20210113.json
-curl -LO https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/labels/caltech_bboxes_20200316.json
-curl -LO https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/CaltechCameraTrapsSplits_v0.json
-```
-
-Images (`data/images/`) and features (`runs/main/features/`) are not in git either.
-`src/download.py` fetches the images listed in `runs/main/images.csv`, and `src/extract.py` rebuilds the features.
-
-## Full pipeline (already run, for reference)
-
-Steps 1–3 are final: `runs/main/images.csv` and `episodes.json` are in git. Don't rerun them,
-or the image list and reference draws can change.
-
-```bash
-PY=.venv/bin/python
-$PY src/build_lists.py        # 1. choose images from metadata -> runs/main/images.csv
-$PY src/download.py           # 2. download only those images -> data/images/
-$PY src/check_night.py        # 3. fix day/night labels from the image itself
-$PY src/extract.py --ext H    # 4. features, one file per extractor
-$PY src/extract.py --ext R1
-$PY src/extract.py --ext R2
-$PY src/extract.py --ext A
-$PY src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
-$PY src/run_experiments.py    # 5. E1-E4 -> runs/main/results/
-$PY src/tsne.py               # 6. t-SNE figures -> runs/main/results/
-$PY src/neighbours.py         # 7. nearest-neighbour check: camera vs species
-```
-
-## Predict animals in any images (for Task 4)
-
-`src/classify.py` runs the whole chain on any images with any model: reference images → prototypes;
-each image → features → cosine similarity → animal name, plus day/night and near/far labels.
-
-```bash
-$PY src/classify.py --images test.csv --ext A                 # one-shot, DINO ViT-S/16
-$PY src/classify.py --images test.csv --ext A --k 5           # few-shot, 5 reference images per species
-$PY src/classify.py --images test.csv --ext C --ckpt <file>   # any checkpoint
-$PY src/classify.py --images my_photos/ --ext A               # a folder of images
-```
-
-- `--images`: a CSV with `file_name` (CCT; missing images are downloaded) or `path`, plus an optional `label`, or a folder.
-- Reference images default to the same draw for every model. Use `--support <csv>` for your own, or `--bank <npz>` to reuse saved prototypes.
-- Output: `runs/main/results/classify_<ID>_k<k>.csv`, with `pred`, `correct`, `top1`–`top5`, `score1`–`score5`, `ir`, `night`, `box_frac` and `near` per image, plus the prototype bank `..._bank.npz`.
-- It prints accuracy split by day/night and near/far.
-- `$PY src/classify.py --help` shows every option.
-
-Add `--run smoke` with small sizes to test the whole chain quickly.
-
-## Extractors
-
-| ID | Extractor | Source |
-|---|---|---|
-| H | HOG, 128x128 grayscale, 8100-d | scikit-image |
-| R1 | ResNet-50, ImageNet supervised, 2048-d | torchvision |
-| R2 | DINO ResNet-50, self-supervised, 2048-d | `torch.hub` facebookresearch/dino |
-| A | DINO ViT-S/16, self-supervised on images, 384-d | `torch.hub` facebookresearch/dino |
-| B / B300 | DoRA ViT-S/16, WT-Venice 100 / 300 epochs | DoRA repo (Google Drive, download by hand) |
-| C | DoRA fine-tuned on MammalNet | persons 1-2 |
-| D | DINO fine-tuned | person 3 |
-
-All torch extractors get the same input: plain resize to 224x224 (no centre crop) and ImageNet
-mean/std. Features are L2-normalized. R1 has seen labelled ImageNet examples of some of these
-species (coyote, grey fox, skunk), so treat it as a supervised reference, not a fair rival.
-
-Checkpoints for B-D are loaded with `teacher` weights when present, `module.`/`backbone.`
-prefixes stripped and `head.*` dropped. Loading stops with an error if any ViT weight is missing.
-
-## Data choices
-
-- 11 classes: coyote, deer, rabbit, opossum, raccoon, bobcat, dog, squirrel, cat, skunk, fox.
-- Full CCT, recommended location split: support from the 100 train locations, all queries from
-  the 40 val locations (no shared cameras).
-- Images with exactly one of the 11 species and a bounding box; one random frame per `seq_id`.
-- Near/far: largest box area / image area, split at each class's median over all boxed images.
-- Day/night: night = infrared (R = G = B) **or** a night hour (before 06:00 or from 18:00).
-  The hour alone is wrong for some cameras (12:xx AM stored as hour 12), and white-flash
-  cameras take colour photos at night.
-
-## Experiments
-
-| ID | What | Support (train) | Query (val) |
+| Task | Who | What | State |
 |---|---|---|---|
-| E1 | One-shot | 1 per class | `test_candidate` (50 per class) |
-| E2 | Few-shot, k = 1, 5, 10 | k per class | `test_candidate` |
-| E3 | Day/night 2x2, k = 1, 5 | from day or night | 20 per class per cell from `e3_query` |
-| E4 | Near/far 2x2, k = 1, 5 | from near or far | 20 per class per cell from `e4_query` |
-| E5 | t-SNE | prototypes from all support images | `test_candidate` |
+| **1** | persons 1-2 | fine-tune DoRA -> **C**; extract frames for Task 2 | data + tooling **done**, training run pending |
+| **2** | person 3 | fine-tune DINO on the same frames -> **D** | **23,134 frames ready**, training run pending |
+| **3** | person 4 | one-shot / few-shot classifier, day-night and near-far labels, t-SNE | **done** |
+| **4** | person 5 | test set, run every model, results tables, error analysis | candidate pool ready, final test set pending |
 
-Each setting runs 100 random support draws (fixed seed) and reports mean ± std. E1/E2 are also
-reported with SimpleShot centering (CL2N). Classes without 20 query images and 5 support images
-in every cell of E3/E4 are left out of that experiment, and the script prints which.
+Everything that does not need a GPU is finished. The two fine-tuning runs are
+the critical path, and both need a cloud GPU (Linux + NCCL; see
+[README_task1.md](README_task1.md) for the Colab recipe).
 
-## Outputs (`runs/main/`)
+## Results so far
+
+Task 3, 550 test images, 11 classes, chance 9.1%, 100 reference draws
+(full tables in [REPORT.md](REPORT.md)):
+
+| Extractor | k=1 | k=5 | k=10 |
+|---|---|---|---|
+| H: HOG | 13.0 ± 2.8 | 17.3 ± 2.6 | 18.6 ± 2.5 |
+| R1: ResNet-50, supervised | **21.3 ± 4.0** | 34.5 ± 3.0 | 37.4 ± 2.6 |
+| R2: DINO ResNet-50 | 19.1 ± 3.7 | 30.8 ± 3.3 | 33.4 ± 3.1 |
+| A: DINO ViT-S/16 | 20.5 ± 4.0 | **34.7 ± 3.4** | **38.1 ± 2.7** |
+
+Model A also scores **macro 33.6%** on the k-NN checkpoint selector
+(`scripts/knn_sanity.py`, validation split, camera-disjoint). That is the number
+model C has to beat.
+
+**The single most important finding so far** ([REPORT.md](REPORT.md) finding 1):
+for every extractor, ~90% of a test image's nearest neighbours share its
+*camera*, while only ~63% share its *species*. These features describe the
+background more than the animal, and that is the main reason accuracy is low.
+`outputs/figures/attention_A.png` shows the same thing directly: on coyote, the
+model's attention sits on the fence posts, not the animal.
+
+## Layout
+
+```
+src/            Task 3: classifier, feature extraction, t-SNE, day-night labels
+runs/main/      Task 3: image lists, fixed reference draws, results, figures
+cvdora/         Task 1: shared library (clip dataset, features, one-shot)
+scripts/        Task 1: one job per script, all argparse-driven
+outputs/        Task 1: manifests, locked test set, results, figures
+data/           not in git -- 4.7 GB, shared drive
+checkpoints/    not in git -- model weights
+```
+
+Two pipelines sit side by side on purpose. Task 3's `src/` is the project's
+**canonical evaluation path**; Task 1's `cvdora/` was built independently and
+agrees with it on model A within noise (20.5 ± 4.0 vs 19.1 ± 3.1, different
+test sets), so it serves as a cross-check rather than a rival.
+
+## Documentation
 
 | File | What |
 |---|---|
-| `images.csv` | Every image used, with label, split, role flags, day/night, near/far |
-| `support.csv`, `test_candidate.csv`, `e3_query.csv`, `e4_query.csv` | Same, one file per role |
-| `episodes.json` | The fixed support draws for every experiment |
-| `features/feats_<ID>.npz` | Features per extractor: `feats`, `image_ids` (same row order as `images.csv`), `ckpt`. Not in git |
-| `results/summary.csv` | Accuracy mean ± std per extractor, experiment, k and cell |
-| `results/per_class.csv` | E1/E2 accuracy per class |
-| `results/predictions_test.csv` | Top-5 names and scores per test image (episode 0), for error analysis |
-| `results/neighbours.csv` | How often an image's nearest neighbour shares its camera, species or day/night |
-| `results/classify_<ID>_k<k>.csv` | Output of `src/classify.py`: prediction and labels per image (+ `_bank.npz`) |
-| `results/banks/*.npz` | Saved prototype banks (`load_bank` / `predict` in `src/protonet.py`) |
-| `results/tsne_species.png`, `results/tsne_daynight.png` | t-SNE figures |
+| [CLAUDE.md](CLAUDE.md) | **The source of truth.** Every decision, verified dataset figures, and section 11: findings checked against real code rather than assumed |
+| [REPORT.md](REPORT.md) | Task 3 results: all tables, t-SNE figures, six findings |
+| [README_task1.md](README_task1.md) | Task 1: runbook, Colab recipe, and the gotchas that will cost you a day each |
+| [README_task3.md](README_task3.md) | Task 3: how to run the classifier, add a checkpoint, start from a fresh clone |
 
-`test_candidate.csv` is a candidate pool. Person 5 owns the final test set.
+## Quick start
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+**Score a checkpoint** (Task 3 path, any model, no training):
+
+```bash
+.venv/bin/python src/extract.py --ext C --ckpt checkpoints/<file>.pth
+.venv/bin/python src/run_experiments.py && .venv/bin/python src/tsne.py
+```
+
+**Classify your own images** with any backbone:
+
+```bash
+.venv/bin/python src/classify.py --images my_test.csv --ext A        # one-shot
+.venv/bin/python src/classify.py --images my_photos/ --ext A --k 5   # few-shot
+```
+
+**Fine-tune** (Task 1, needs a cloud GPU) -- see
+[README_task1.md](README_task1.md).
+
+## Handing over a fine-tuned checkpoint
+
+Task 1 and Task 2 deliver a file, not code. `src/extract.py` already accepts
+DoRA's and DINO's save format: it reads `teacher` or `student` weights, strips
+`module.` and `backbone.` prefixes, drops `head.*`, and **errors out rather than
+silently loading a partly random model** if a ViT weight is missing. Verified:
+DoRA's and DINO's `vision_transformer.py` declare identical parameter modules.
+
+```bash
+.venv/bin/python src/extract.py --ext C --ckpt checkpoints/C_run1/checkpoint.pth
+.venv/bin/python src/extract.py --ext D --ckpt checkpoints/D_run1/checkpoint.pth
+.venv/bin/python src/run_experiments.py && .venv/bin/python src/tsne.py
+```
+
+Every model is scored on the same saved reference draws (`episodes.json`), so
+the comparison stays fair. Note that `run_experiments.py` **overwrites** the
+result files and only uses models whose features are on disk -- rebuild all of
+them after a fresh clone, or earlier models drop out of `summary.csv`.
+
+## Rules the whole team relies on
+
+- **Never tune on the test set.** Use the validation split (cameras disjoint
+  from both references and queries) to choose checkpoints.
+  `scripts/knn_sanity.py` refuses any other split without an explicit override.
+- **Camera-trap images are never used for fine-tuning**, empty ones included.
+- **C and D must see the same frames** and matched settings, or they are not
+  comparable. `scripts/extract_frames.py` derives its frame list from the very
+  same dataset index the DoRA run iterates, so pass it identical arguments.
+- **References for the main result are daytime only**, or the day/night shift
+  disappears.
+- Report one-shot as **mean ± std over many reference draws**. A single draw has
+  a std of 3-4 points and cannot distinguish two models.
+- No data or checkpoints in git. The locked test-set file list does go in git.
+
+## Limitations to report
+
+No non-animal-video control (the "city video" model D was dropped); 11 classes;
+only 3 species unseen in the video data; day/night labels approximate;
+MammalNet's genus-level labels only approximate the camera-trap species; and
+model B could not be obtained, so the comparison against the published DoRA
+checkpoint is missing.

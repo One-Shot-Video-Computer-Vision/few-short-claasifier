@@ -1,7 +1,7 @@
 # Task 1: fine-tune DoRA on wildlife video -> model C
 
 Persons 1-2. This branch adds the Task 1 pipeline. It does not touch person 4's
-Task 3 code (`src/`, `runs/`, `README.md`, `REPORT.md`).
+Task 3 code (`src/`, `runs/`, `README_task3.md`, `REPORT.md`).
 
 What Task 1 owes the team:
 
@@ -20,8 +20,8 @@ the list of things checked against real code and files rather than assumed.
 
 ## Read this first: model B cannot be downloaded
 
-`README.md` section A ("Add pretrained DoRA (B): do this next") cannot be
-completed. All four checkpoints the DoRA repo lists are **HTTP 404**, including
+`README_task3.md` section A ("Add pretrained DoRA (B): do this next") cannot
+be completed. All four checkpoints the DoRA repo lists are **HTTP 404**, including
 the two Drive links in that section. This is not Drive blocking scripts -- a
 browser gets 404 too, from both `/uc?export=download` and `/file/d/<id>/view`.
 There is no HuggingFace mirror, and the repo has had no commit since 17 May 2024.
@@ -37,7 +37,7 @@ proposes the replacement: initialise both fine-tuned models from DINO-ImageNet
 
 - **C vs A** -- does video self-supervised fine-tuning on wildlife video help?
 - **C vs D** -- video method vs image method, identical data, identical init.
-  (`D` in `README.md`'s extractor table is `A'` in `CLAUDE.md`. Same model.)
+  (`D` in `README_task3.md`'s extractor table is `A'` in `CLAUDE.md`. Same model.)
 
 That is a cleaner one-factor comparison than the original, because B confounded
 method with pretraining corpus (Venice street video). **This needs the team's

@@ -405,7 +405,7 @@ should build on rather than duplicate:
 
 Task 1 work goes on branch `task1-dora-finetune`, which only adds files
 (`cvdora/`, `scripts/`, `outputs/`, `README_task1.md`) and leaves `src/`,
-`runs/`, `README.md` and `REPORT.md` untouched.
+`runs/`, `README_task3.md` and `REPORT.md` untouched.
 
 **What this changes for Task 1:**
 
@@ -426,10 +426,10 @@ Task 1 work goes on branch `task1-dora-finetune`, which only adds files
   daytime-timestamped images are actually night IR shots, and that some cameras
   store 12:38 AM as hour 12. Near/far uses the separate LILA bbox file. Use
   both; the `night_by_time` column in `outputs/testset/` is the rough version.
-- **Naming.** `README.md`'s extractor table calls the fine-tuned DINO model
+- **Naming.** `README_task3.md`'s extractor table calls the fine-tuned DINO model
   **D**; this file calls it **A'**. Same model. Their `B`/`B300` are the dead
   checkpoints of section 11.1.
-- **Person 4 is blocked on an impossible step.** `README.md` section A, "Add
+- **Person 4 is blocked on an impossible step.** `README_task3.md` section A, "Add
   pretrained DoRA (B): do this next", says to download the checkpoint in a
   browser because "Google Drive blocks scripted downloads". Those are the same
   two links that 404 (section 11.1). A browser gets 404 too. They need telling.
