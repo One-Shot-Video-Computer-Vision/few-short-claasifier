@@ -1,18 +1,58 @@
 # Task 1: fine-tune DoRA on wildlife video -> model C
 
-Persons 1-2. This branch adds the Task 1 pipeline. It does not touch person 4's
-Task 3 code (`src/`, `runs/`, `README_task3.md`, `REPORT.md`).
+Persons 1-2. This branch adds the Task 1 pipeline. It leaves person 4's Task 3
+code alone -- `src/`, `runs/` and `REPORT.md` are untouched -- with one
+exception to know about: **person 4's `README.md` now lives at
+`README_task3.md`**, unchanged in content, so that `README.md` can be a
+repo-level index for all four tasks.
 
 What Task 1 owes the team:
 
 | Deliverable | For | State |
 |---|---|---|
-| `checkpoints/C_run*/checkpoint.pth` -- DoRA fine-tuned on MammalNet | person 4 runs `src/extract.py --ext C --ckpt <file>` | **needs a cloud GPU run** |
-| `data/frames/` -- the exact frames the C run saw | person 3 (Task 2), to fine-tune DINO on identical data | **done**: 23,134 frames, 419 clips, ~2 GB |
-| 429 MammalNet clips, 9.37 h, cut-filtered | both runs | **done** (shared drive, not git) |
+| `C_dora_wildlife.pth` -- DoRA fine-tuned on MammalNet | person 4 runs `src/extract.py --ext C --ckpt <file>` | **the one thing left: needs the cloud GPU run** |
+| Art's 758 clips verified, cut-scanned, tarred | the C run | **done**: `deliver/for_dora_art/`, 2.3 GB |
+| frames for Task 2 | person 3 | **Art's own bundle** (4,258 images); ours is the fallback in `deliver/for_noah/` |
 | DoRA made trainable on a clip library at all | persons 1-2 | **done** (`cvdora/clip_dataset.py` + `scripts/patch_dora.py`) |
 | k-NN checkpoint selector + attention figures | persons 1-2, and the report | **done** (`scripts/knn_sanity.py`, `scripts/attention_maps.py`) |
 | Colab notebook, smoke test, backbone export | persons 1-2 | **done** (`notebooks/finetune_colab.ipynb`, `scripts/smoke_train.py`, `scripts/export_backbone.py`) |
+
+## Which data the run uses (decided 7 Dec 2026)
+
+**Art's bundle**, not ours. Two clip sets were measured side by side and the
+team chose Art's; ours stays on disk as a fallback that needs no new work, and
+`notebooks/finetune_colab.ipynb` switches between them with one word.
+
+| | Art (in use) | ours (fallback) |
+|---|---|---|
+| clips / hours | 758 / 11.8 | 1,408 / 47.1 |
+| fps, so the right `--step_between_clips` | **5** | **30** |
+| clean windows at w=4 | 2,402 | 4,750 |
+| steps/epoch at batch 16 | 150 | 296 |
+
+The gap matters less than it looks: person 4's baseline for model A is
+**20.5% +/- 4.0** at k=1, and 1.9x the windows should move accuracy by a point
+or two, which that spread swallows. Reporting one dataset is worth more than
+an unmeasurable edge. `CLAUDE.md` section 14 has the full comparison.
+
+**`--step_between_clips` is the setting that fails silently.** It counts
+FRAMES, so the correct value is the clip's fps. Too large and the clip is
+skipped, which is loud. Too small and the 8 frames land a fraction of a second
+apart: a window of near-identical images whose loss still falls, with nothing
+to warn you. Never copy that number between the two sets.
+
+## Initialisation: DINO ImageNet, for every trained model
+
+Model B is unobtainable (next section), so A, A' and C all start from **DINO
+ViT-S/16 trained on ImageNet for 800 epochs** -- confirmed from DINO's own
+`args.txt`, not from memory. Our fine-tuning adds 20 epochs on 11.8 h of
+video, roughly 2.5% of the work the weights already carry. Keep that in the
+report: a result where C barely differs from A may mean the budget was too
+small, which is not the same claim as video data not helping.
+
+There is no 100-vs-300-epoch choice to make. Those were DoRA's checkpoints and
+they are gone; DINO publishes one file per architecture. It must be ViT-S/16,
+since ViT-S/8, ViT-B and ResNet-50 do not load into DoRA's model at all.
 
 Full design, decisions and verified dataset figures: `CLAUDE.md`. Section 11 is
 the list of things checked against real code and files rather than assumed.
@@ -25,7 +65,16 @@ the list of things checked against real code and files rather than assumed.
 be completed. All four checkpoints the DoRA repo lists are **HTTP 404**, including
 the two Drive links in that section. This is not Drive blocking scripts -- a
 browser gets 404 too, from both `/uc?export=download` and `/file/d/<id>/view`.
-There is no HuggingFace mirror, and the repo has had no commit since 17 May 2024.
+Checked seven ways on 7 Dec 2026, because this claim changes the project's
+design: the four Drive IDs were read out of the DoRA README itself, so they are
+the right files; all four return 404 on `/file/d/<id>/view`,
+`/uc?export=download` and `drive.usercontent.google.com/download`; the repo has
+no GitHub release and no tag; none of its 13 forks has a release; HuggingFace
+has **zero** models under either spelling of the author's name
+(`shawshankvkt`, `shashankvkt`); the authors' project page links no weights at
+all; and a web search turns up the paper but no mirror. **404, not 403** --
+the files are deleted, not merely unreachable. The repo has had no commit since
+17 May 2024 and all five of its issues are unanswered by the author.
 
 Reproducing B ourselves is also closed off: DoRA issue #4 reports the released
 Venice video is broken (blank after 1h50m of 3h40m), a commenter on issue #3
@@ -41,8 +90,21 @@ proposes the replacement: initialise both fine-tuned models from DINO-ImageNet
   (`D` in `README_task3.md`'s extractor table is `A'` in `CLAUDE.md`. Same model.)
 
 That is a cleaner one-factor comparison than the original, because B confounded
-method with pretraining corpus (Venice street video). **This needs the team's
-agreement** -- it is one `--pretrained_weights` path in the command below.
+method with pretraining corpus (Venice street video). What is lost is the
+"does our fine-tuning improve the published checkpoint" framing, which becomes
+a stated limitation.
+
+**Art proposed agreeing with person 3 on the 100- or 300-epoch DoRA
+checkpoint. Neither exists.** That is the choice this section removes, and it
+needs saying out loud, or two people wait on a file that is not coming.
+
+One thing the 404s do *not* close off. The Walking Tours videos are still on
+YouTube -- Venice 1:50:00, Amsterdam 1:21:53, the safari one 1:00:08 -- so the
+**city-video control that `CLAUDE.md` section 2 dropped is now affordable**:
+fine-tune from the same init, on the same step budget, on one city video cut to
+the same clip-length distribution. **C vs D then asks whether the video has to
+be of animals, or whether any video helps**, which is the strongest claim this
+project could make. It costs one extra hour of A100 time. Not started.
 
 ---
 
@@ -95,40 +157,44 @@ Run from the repo root: `PYTHONPATH=. python scripts/<name>.py`, or `pip install
 
 ## Runbook
 
-```bash
-# ---- fine-tuning data (Tasks 1 and 2) ---------------------------------------
-wget https://mammalnet.s3.amazonaws.com/annotation.tar && tar -xf annotation.tar
-python scripts/build_mammalnet_manifest.py --annotations annotation/detection_annotations.json \
-    --out outputs/mammalnet_dl.csv --hours-per-species 1.3
-python scripts/download_mammalnet_clips.py --manifest outputs/mammalnet_dl.csv --out-dir data/clips
-python scripts/detect_cuts.py --clip-dir data/clips --limit 0 --out outputs/scene_cuts_all.csv
+The run uses Art's bundle (`mammalnet_segments/`), shared over Drive. Only the
+scene-cut step is ours to add; Art's repo has no cut detection.
 
-# ---- backbone A (works; the DoRA links in this script are dead) -------------
+```bash
+# ---- scene cuts on Art's clips (ours; ~15 min for 758 clips) ----------------
+python scripts/detect_cuts.py --clip-dir mammalnet_segments/segments     --out outputs/scene_cuts_art.csv --limit 0     --windows-per-clip 4 --step-between-clips 5
+
+# ---- backbone A, the init for every trained model --------------------------
 python scripts/fetch_checkpoints.py --models A_dino_imagenet
 
-# ---- fine-tune DoRA -> C   (needs a cloud GPU: Linux + NCCL, not Windows) ---
+# ---- fine-tune DoRA -> C   (cloud GPU: Linux + NCCL, not native Windows) ---
 git clone https://github.com/shashankvkt/DoRA_ICLR24
 python scripts/patch_dora.py --dora-dir DoRA_ICLR24
-cd DoRA_ICLR24 && python main.py --arch vit_small --data_path ../data/clips \
-    --pretrained_weights ../checkpoints/A_dino_imagenet.pth \
-    --cuts_csv ../outputs/scene_cuts_all.csv \
-    --windows_per_clip 8 --frame_per_clip 8 --step_between_clips 30 \
-    --batch_size_per_gpu 16 --local_crops_number 6 --epochs 15 \
-    --out_dim 65536 --norm_last_layer False --warmup_teacher_temp_epochs 5 \
-    --output_dir ../checkpoints/C_run1/
+cd DoRA_ICLR24 && python main.py --arch vit_small     --data_path ../mammalnet_segments/segments     --pretrained_weights ../checkpoints/A_dino_imagenet.pth     --cuts_csv ../outputs/scene_cuts_art.csv     --windows_per_clip 4 --frame_per_clip 8 --step_between_clips 5     --batch_size_per_gpu 16 --local_crops_number 6     --epochs 20 --warmup_epochs 2     --out_dim 65536 --norm_last_layer False     --warmup_teacher_temp_epochs 3 --saveckp_freq 3     --num_workers 8 --output_dir ../checkpoints/C_run_art/
 
-# ---- the same frames, for person 3's DINO run (Task 2) ----------------------
-python scripts/extract_frames.py --clip-dir data/clips --out-dir data/frames \
-    --cuts-csv outputs/scene_cuts_all.csv \
-    --num-frames 8 --step-between-clips 30 --windows-per-clip 8
+# ---- pick the epoch, on VALIDATION cameras only -----------------------------
+python scripts/knn_sanity.py --models checkpoints/A_dino_imagenet.pth     checkpoints/C_run_art/checkpoint0*.pth --k 10 20
+
+# ---- hand person 4 a backbone-only file -------------------------------------
+python scripts/export_backbone.py --checkpoint checkpoints/C_run_art/checkpoint.pth     --out C_dora_wildlife.pth
 ```
 
-Fine-tuning config (`CLAUDE.md` 11.9): 429 clips / 9.37 h, `frame_per_clip 8`,
-`step_between_clips 30`, `windows_per_clip 8` -> 2,993 clean windows -> 187
-steps/epoch at batch 16. It is 8 rather than 4 because cost is steps, not
-epochs: 15 epochs at 8 costs the same as 30 at 4 and sees 23,134 distinct
-frames instead of 11,696. Resume is automatic from
-`<output_dir>/checkpoint.pth`, which matters on a session-limited cloud GPU.
+Measured config: 758 clips / 11.8 h, `step_between_clips 5` (the clips are
+5 fps, verified with ffprobe), `windows_per_clip 4`, 597 of 2,999 windows
+dropped for straddling a cut, leaving **2,402 clean windows = 150 steps/epoch**
+at batch 16, so 20 epochs is ~3,000 steps and about an hour on an A100.
+
+`windows_per_clip` is capped at 4 by fairness rather than by the data: model A'
+trains on a T4, and a comparison in which C got more compute measures the
+budget, not the method. Changing it also changes which frames exist, so Task 2
+would have to re-extract to match.
+
+Three settings that bite, all verified against upstream source:
+`--arch vit_small` (it defaults to `vit_base`), `--warmup_epochs` below
+`--epochs` (its default of 10 makes `cosine_scheduler` build a negative-length
+array and assert before step 1), and `--step_between_clips` equal to the clips'
+fps. Resume is automatic from `<output_dir>/checkpoint.pth`, which is why
+`--output_dir` belongs on Drive.
 
 **Run on Colab with [`notebooks/finetune_colab.ipynb`](notebooks/finetune_colab.ipynb)**,
 which does all of this and survives a disconnect. Before the real run it calls
