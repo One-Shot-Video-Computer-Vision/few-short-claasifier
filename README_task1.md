@@ -67,6 +67,36 @@ the list of things checked against real code and files rather than assumed.
 
 ---
 
+## Precision: mixed, for both C and A'
+
+`--use_fp16 true`, and on a T4 that is not a choice. At fp32 DoRA's batch 16
+hit `torch.OutOfMemoryError` inside GELU with 7 MiB free of 14.56 GiB: autocast
+is gated on the scaler existing, so `--use_fp16 false` keeps every activation
+at full width, and 13.01 GiB ended up in the allocator. Turing has no tf32
+either, so fp32 there falls back to 8.1 TFLOPS against fp16's 65.
+
+**A' has to match even though it could afford not to.** DINO is about 6.5x
+lighter per sample -- 616 tokens against 3,976, being 2+6 crops of one image
+rather than 7 crops of 8 frames -- so fp32 needs roughly 2 GB and fits easily,
+at about 6 h instead of 45 min. But if C is forced into fp16 and A' runs fp32,
+C vs A' differs in precision as well as in method, and DINO's own help text
+says fp16 costs a "slight decay of performance". The confound would favour A',
+in the one comparison the project rests on.
+
+How large is the effect? Nobody has measured it for DoRA. The mixed-precision
+literature reports 0.1-0.5 pp on supervised ImageNet, against this experiment's
++/- 3.1 pp spread over reference draws. That is an argument about magnitude and
+not a measurement: run-to-run variance from the training seed was never
+measured either, so "below the noise" is an expectation.
+
+What can be checked is the failure mode. `main.py` prints the loss every epoch
+and a healthy run drifts down from near 8; non-finite, or a jump of several
+units, means fp16 has gone unstable. Set it false and re-run -- it resumes, so
+that costs one epoch rather than the run.
+
+The report should note that C's own initialisation was trained at fp32
+(`use_fp16: false` in Meta's published `args.txt`).
+
 ## Read this first: model B cannot be downloaded
 
 `README_task3.md` section A ("Add pretrained DoRA (B): do this next") cannot
@@ -170,7 +200,16 @@ python scripts/fetch_checkpoints.py --models A_dino_imagenet
 # ---- fine-tune DoRA -> C   (cloud GPU: Linux + NCCL, not native Windows) ---
 git clone https://github.com/shashankvkt/DoRA_ICLR24
 python scripts/patch_dora.py --dora-dir DoRA_ICLR24
-cd DoRA_ICLR24 && python main.py --arch vit_small     --data_path ../mammalnet_segments/segments     --pretrained_weights ../checkpoints/A_dino_imagenet.pth     --cuts_csv ../outputs/scene_cuts_art.csv     --windows_per_clip 4 --frame_per_clip 8 --step_between_clips 5     --batch_size_per_gpu 16 --local_crops_number 6     --epochs 20 --warmup_epochs 2     --out_dim 65536 --norm_last_layer False     --warmup_teacher_temp_epochs 3 --saveckp_freq 3     --num_workers 8 --output_dir ../checkpoints/C_run_art/
+cd DoRA_ICLR24 && python main.py \
+  --arch vit_small --data_path ../mammalnet_segments/segments \
+  --pretrained_weights ../checkpoints/A_dino_imagenet.pth \
+  --cuts_csv ../outputs/scene_cuts_art.csv \
+  --windows_per_clip 4 --frame_per_clip 8 --step_between_clips 5 \
+  --batch_size_per_gpu 16 --local_crops_number 6 --use_fp16 true \
+  --epochs 20 --warmup_epochs 2 \
+  --out_dim 65536 --norm_last_layer False \
+  --warmup_teacher_temp_epochs 3 --saveckp_freq 3 \
+  --num_workers 8 --output_dir ../checkpoints/C_run_art/
 
 # ---- pick the epoch, on VALIDATION cameras only -----------------------------
 python scripts/knn_sanity.py --models checkpoints/A_dino_imagenet.pth     checkpoints/C_run_art/checkpoint0*.pth --k 10 20
