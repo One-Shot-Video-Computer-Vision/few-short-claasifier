@@ -590,3 +590,22 @@ clip than four overlapping windows do.
 - `STEP` is per clip set, never copied across one.
 - Person 4's `README_task3.md` still tells the reader to download model B in a
   browser; that link 404s too.
+- **Both C and A' train in mixed precision (`--use_fp16 true`), decided
+  7 Dec 2026.** Colab gave a T4, and at `--use_fp16 false` DoRA's batch 16 hit
+  `torch.OutOfMemoryError` inside GELU with 7 MiB free of 14.56 GiB: fp32 keeps
+  activations at twice the size, which put 13.01 GiB in the allocator. On that
+  card fp32 is also ~8x slower, since a Turing GPU has no tf32 and falls back
+  to 8.1 TFLOPS against fp16's 65. So for C it is not a choice.
+  **A' must match it even though it could afford not to.** DINO is about 6.5x
+  lighter per sample than DoRA -- 616 tokens against 3,976, being 2+6 crops of
+  one image rather than 7 crops of 8 frames -- so fp32 needs only ~2 GB and
+  would fit easily, at ~6 h instead of ~45 min. But if C is forced into fp16
+  and A' runs fp32, then C vs A' differs in precision as well as in method, and
+  DINO's own help text says fp16 costs a "slight decay of performance" -- the
+  confound would favour A', which is the comparison's whole point.
+  Expected size of that effect: the mixed-precision literature reports 0.1-0.5
+  pp on supervised ImageNet, against this experiment's +/- 3.1 pp spread over
+  reference draws, and nobody has measured it for DoRA. The real risk is not a
+  small decay but a `nan`, which is visible in the per-epoch loss, so that is
+  what to watch. Record in the report that C's init was itself trained at
+  fp32 (`use_fp16: false` in Meta's `args.txt`).
