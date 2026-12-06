@@ -1,5 +1,13 @@
-FRAMES FOR TASK 2 (model A' / D): fine-tune DINO on these images
-================================================================
+FRAMES FOR TASK 2 -- FALLBACK SET, NOT THE ONE TO TRAIN ON
+==========================================================
+The team decided on 7 Dec 2026 to train on Art's clip bundle, so Task 2 trains
+on **Art's** frames (4,258 images, 600 clips), not these. This bundle is the
+cap-250 set kept ready in case Art's underperforms or does not arrive; using
+both at once would break the C vs A' comparison, because each model must see
+the frames of the clips the other trained on.
+
+If the fallback is ever taken, everything below applies.
+
 From Task 1. Everything here was produced by the same code that model C's
 trainer reads, so the two models see the same windows of the same clips.
 

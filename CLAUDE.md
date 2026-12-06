@@ -603,3 +603,65 @@ Scene cuts and the Task 2 frames must both be regenerated, because the clip set
 changed. **`windows_per_clip` must be chosen before extracting frames**: window
 starts are a deterministic `np.linspace`, so a different `w` is a different
 frame set, and C and A' would stop matching (section 11.9).
+
+---
+
+## 14. Decision, 7 Dec 2026: train on Art's clip bundle
+
+Both clip sets were measured side by side and the team chose **Art's**. Ours
+stays on disk, downloaded and cut-scanned, as a fallback that needs no new
+work; `notebooks/finetune_colab.ipynb` switches between them with `DATASET`.
+
+### What decided it
+
+Not accuracy: the expected gap between the two sets is **smaller than the
+measurement noise**. Person 4's baseline for model A is **20.5% +/- 4.0** at
+k=1, so a 1-2 point difference from 1.9x the windows could not be
+distinguished from the +/- 4.0 spread over reference draws.
+
+| | Art | ours |
+|---|---|---|
+| clips / hours | 758 / 11.8 | 1,408 / 47.1 |
+| clean windows (w=4) | ~2,250 (est.) | 4,750 (measured) |
+| clips under 10 s | ~88, one is 0 s | 1 |
+| fps, so correct `STEP` | 5 | 23-30, so 30 |
+| classes | 10 (adds wolf-as-coyote, rodent) | 8 |
+
+Art is right on two points that came up. DoRA's own pretraining corpus is a
+**single 3.7 h video**, so 11.8 h is already 3.2x the paper. And raising a
+per-species cap **worsens** balance rather than improving it, because the small
+classes are exhausted and cannot grow: cap 100 gives 3:1 by clips and 7:1 by
+hours, cap 250 gives 7:1 and 12:1. What the cap does buy is volume -- dog's
+share of hours moves only 22% -> 26% while the windows double -- and with no
+labels anywhere in the pipeline, imbalance costs domain skew rather than a
+biased classifier.
+
+### The real bottleneck is neither set
+
+`REPORT.md` finding 2: references come from different cameras than the queries,
+so a prototype mostly carries the wrong background, and **9 of 11 classes have a
+median box under 6% of the image**. More hours of YouTube video, where the
+animal fills the frame, does not address an 6%-of-frame animal on an unfamiliar
+background. Whether DoRA's object-centric attention does is the project's
+actual hypothesis.
+
+### Still needed from Art before model C can train
+
+1. **The clip bundle itself (2.1 GB, 758 segments).** Only Art's *frames* have
+   arrived (`mammalnet_frames_full/`, 4,286 JPEGs from 600 clips). Frames
+   cannot train DoRA, which reads video.
+2. Confirmation that the clips really are 5 fps (stated, not yet verified
+   here), and a count, since 600 clips carry frames but the bundle is 758.
+3. Scene cuts must then be computed on them: `scripts/detect_cuts.py
+   --step-between-clips 5 --out outputs/scene_cuts_art.csv`. Art's repo has no
+   cut detection; this is ours.
+
+### Told to the team, 7 Dec 2026
+
+- **All four released DoRA checkpoints are 404** (re-verified). Art proposed
+  agreeing on the 100- or 300-epoch checkpoint with person 3; neither exists.
+  Both C and A' initialise from DINO ImageNet ViT-S/16 instead, which is the
+  section 11.2 design and a cleaner one-factor comparison.
+- `STEP` is per clip set, never copied across one.
+- Person 4's `README_task3.md` still tells the reader to download model B in a
+  browser; that link 404s too.
