@@ -12,6 +12,7 @@ What Task 1 owes the team:
 | 429 MammalNet clips, 9.37 h, cut-filtered | both runs | **done** (shared drive, not git) |
 | DoRA made trainable on a clip library at all | persons 1-2 | **done** (`cvdora/clip_dataset.py` + `scripts/patch_dora.py`) |
 | k-NN checkpoint selector + attention figures | persons 1-2, and the report | **done** (`scripts/knn_sanity.py`, `scripts/attention_maps.py`) |
+| Colab notebook, smoke test, backbone export | persons 1-2 | **done** (`notebooks/finetune_colab.ipynb`, `scripts/smoke_train.py`, `scripts/export_backbone.py`) |
 
 Full design, decisions and verified dataset figures: `CLAUDE.md`. Section 11 is
 the list of things checked against real code and files rather than assumed.
@@ -103,7 +104,7 @@ python scripts/download_mammalnet_clips.py --manifest outputs/mammalnet_dl.csv -
 python scripts/detect_cuts.py --clip-dir data/clips --limit 0 --out outputs/scene_cuts_all.csv
 
 # ---- backbone A (works; the DoRA links in this script are dead) -------------
-python scripts/fetch_checkpoints.py --only A_dino_imagenet
+python scripts/fetch_checkpoints.py --models A_dino_imagenet
 
 # ---- fine-tune DoRA -> C   (needs a cloud GPU: Linux + NCCL, not Windows) ---
 git clone https://github.com/shashankvkt/DoRA_ICLR24
@@ -128,6 +129,27 @@ steps/epoch at batch 16. It is 8 rather than 4 because cost is steps, not
 epochs: 15 epochs at 8 costs the same as 30 at 4 and sees 23,134 distinct
 frames instead of 11,696. Resume is automatic from
 `<output_dir>/checkpoint.pth`, which matters on a session-limited cloud GPU.
+
+**Run on Colab with [`notebooks/finetune_colab.ipynb`](notebooks/finetune_colab.ipynb)**,
+which does all of this and survives a disconnect. Before the real run it calls
+
+```bash
+python scripts/smoke_train.py --dora-dir /content/DoRA --data-path /content/clips --device cuda --fp16
+```
+
+which executes the genuine forward, loss and backward for three steps without
+DDP, and prints peak VRAM and seconds per step. The full job is 187 steps x 15
+epochs = 2,805 steps, so that is how you predict the run before paying for it.
+
+When it finishes, export a clean backbone for person 4:
+
+```bash
+python scripts/export_backbone.py --checkpoint <output_dir>/checkpoint.pth --out C_dora_wildlife.pth
+```
+
+431 MB becomes 83 MB, and it refuses to write a file that would not load into a
+fresh ViT-S/16 with zero missing tensors. Verified: person 4's loader and ours
+read the result and produce bit-identical features.
 
 Pick the best epoch, and see what the model looks at:
 
@@ -161,4 +183,9 @@ scores **macro 33.6%** at k=10 (11 classes, chance 9.1%) -- the bar for C.
   `--num-frames/--step-between-clips/--windows-per-clip/--cuts-csv`.
 - **Many MammalNet clips are portrait** (e.g. 202x360) and DoRA crops to 300x300,
   so there is real upscaling. Worth a line in the report.
+- **`--warmup_epochs` defaults to 10.** Under 10 epochs the run crashes before
+  step 1 (`cosine_scheduler` builds a negative-length array); at 15 epochs it
+  silently spends two thirds of training in warmup. Use ~10% of `--epochs`.
+- **The global crop is 224, not 300.** The 300 in `init_aug` is an intermediate
+  size that `vid_crop` then crops to 224; locals are 112.
 - **Camera-trap images must never be used for fine-tuning**, empty ones included.

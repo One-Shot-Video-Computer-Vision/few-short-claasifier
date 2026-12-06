@@ -389,6 +389,88 @@ visible. Re-run with `--models A... C...` once C exists for the before/after.
 
 Still blocked on the training run: nothing else in role A.
 
+
+### 11.10 Task 1 role B: prepared and smoke-tested 6 Dec 2026
+
+Role B in section 6 is "environment, adapt dataloader + load checkpoint, tune
+settings, train, export weights". Everything except the run itself is done and
+verified against the real upstream code.
+
+| Item | State |
+|---|---|
+| environment | `notebooks/finetune_colab.ipynb`, 10 cells, resume-safe |
+| adapt dataloader | done, section 11.9 |
+| load checkpoint | **verified: 150 tensors, 0 ignored, into student and teacher** |
+| tune settings | config below; the `warmup_epochs` trap is the important one |
+| **train** | **blocked: needs the cloud GPU** |
+| export weights | **`scripts/export_backbone.py`, verified end to end** |
+
+**The training path really runs.** `scripts/smoke_train.py` executes the actual
+forward, loss and backward from `train_one_epoch` -- same augmentation, same
+`MultiCropWrapper`, same `utils.MOT` attention tracking, same `DINOLoss` --
+without DDP. On CPU: 2 steps, loss 8.5683 then 8.6286, both finite, at
+~5 s/step for batch 1 with 2 local crops. Crop shapes confirmed as
+`(B, 8, 3, 224, 224)` for the global and `(B, 8, 3, 112, 112)` for each local.
+So one sample is 7 crops x 8 frames = 56 images through the ViT.
+
+**The augmentation is not what section 9 says.** The global crop is **224**,
+not 300: `init_aug` does `RandomResizedCropVideo(300, (0.2, 1))` and then
+`vid_crop` does `RandomResizedCropVideo(224, (0.4, 1))`, so 300 is an
+intermediate size. Locals are 112, taken from the 300 px version.
+
+**`--warmup_epochs` defaults to 10 and will ruin a short run.** On fewer than
+10 epochs it crashes outright before step 1, because `cosine_scheduler` builds
+`np.arange(epochs*niter_per_ep - warmup_iters)` and that length goes negative,
+tripping `assert len(schedule) == epochs * niter_per_ep`. On our 15-epoch plan
+it would not crash -- it would quietly spend two thirds of training in warmup.
+Set it to about 10% of `--epochs`; the notebook uses 2.
+
+**Two more patch edits were needed to make the code runnable at all**
+(`scripts/patch_dora.py` now makes five, still idempotent, still revertible,
+52 added lines in `main.py` across 4 hunks plus 1 line in `utils.py`):
+
+- `main.py` imports `WT_dataset_1vid` unconditionally and `WTDataloader.py`
+  imports `decord` at module scope, so `main.py` could not even start without
+  decord -- which has no Windows wheel and sometimes fails to build on Linux --
+  despite `MammalNetClipDataset` never needing it. The import is now optional.
+- `utils.init_distributed_mode` hard-codes `backend="nccl"`, so the trainer
+  could not be smoke-tested anywhere but Linux. Now
+  `os.environ.get("DORA_DIST_BACKEND", "nccl")`, which leaves Colab unchanged.
+
+**Export is verified end to end, not just written.** `export_backbone.py` turns
+a 431 MB `checkpoint.pth` into an 83 MB backbone-only file, 158 tensors down to
+150, and **refuses to write** if the result would not load into a fresh
+ViT-S/16 with zero missing tensors. Tested on a checkpoint produced in DoRA's
+exact save format (`smoke_train.py --save-checkpoint`):
+
+- person 4's unmodified `src/extract.py: load_vit_checkpoint` loads it;
+- `cvdora.features.load_backbone` loads it;
+- both produce **bit-identical** features, max absolute difference 0.0;
+- their loader also reads the raw 431 MB checkpoint directly, same weights.
+
+So the handoff is proven: Task 1 delivers a file, person 4 runs one command.
+
+**Recommended run** (in the notebook):
+
+| setting | value | why |
+|---|---|---|
+| `--arch` | `vit_small` | upstream defaults to `vit_base` |
+| `--epochs` | 15 | 187 steps/epoch = 2,805 steps total |
+| `--warmup_epochs` | 2 | must be < epochs, and 10 is far too long here |
+| `--batch_size_per_gpu` | 16 | halve on a T4; the smoke test prints peak VRAM |
+| `--local_crops_number` | 6 | the paper's number |
+| `--windows_per_clip` | 8 | section 11.9 |
+| `--step_between_clips` | 30 | frames, not seconds |
+| `--warmup_teacher_temp_epochs` | 3 | scaled down with the schedule |
+| `--saveckp_freq` | 5 | keeps epochs 0, 5, 10 so 11.9's k-NN can compare them |
+| `--output_dir` | on Drive | Colab wipes `/content`; resume needs the file |
+
+**Local GPU cannot run this.** Every CUDA configuration segfaults within
+seconds on the RTX 3050, including the smallest, while the identical CPU run
+passes and CUDA *inference* works fine. That is this machine's driver or torch
+build, not the code. The CPU path is what proves the code; measure VRAM and
+seconds per step on Colab, where cell 5 prints both.
+
 ---
 
 ## 12. The team repo (added 6 Dec 2026)

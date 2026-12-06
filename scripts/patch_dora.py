@@ -6,7 +6,8 @@ Upstream DoRA cannot do two things this project needs:
   2. start from released weights -- main.py has no --pretrained_weights and
      only auto-resumes a full <output_dir>/checkpoint.pth.
 
-This script makes exactly three edits to main.py and copies in two modules.
+This script makes three edits to main.py, one to utils.py, and copies in two
+modules.
 It is idempotent, keeps main.py.orig, and prints a diff summary.
 
   git clone https://github.com/shashankvkt/DoRA_ICLR24
@@ -45,11 +46,24 @@ NEW_DATASET = '''    # ---- patched by scripts/patch_dora.py ----
             backend=args.decode_backend,
             cuts_csv=args.cuts_csv or None)
     else:
+        if WT_dataset_1vid is None:
+            raise RuntimeError(
+                "--data_path is a single video file, which needs WTDataloader "
+                "and decord, and decord failed to import. Point --data_path at "
+                "a directory of clips instead.")
         dataset = WT_dataset_1vid(args.data_path,
                     args.frame_per_clip,
                     args.step_between_clips,
                     transform=transform)
     # ------------------------------------------'''
+
+OPTIONAL_DECORD_IMPORT = """try:  # patched by scripts/patch_dora.py: decord is optional
+    from WTDataloader import WT_dataset_1vid
+except Exception as _e:
+    WT_dataset_1vid = None
+    print("note: WTDataloader unavailable (%s); single-video training is "
+          "disabled, clip folders still work" % _e)"""
+
 
 NEW_INIT = '''    embed_dim = student.embed_dim
 
@@ -74,10 +88,14 @@ def main():
     orig = main_py + ".orig"
 
     if args.revert:
-        if os.path.exists(orig):
-            shutil.copy2(orig, main_py)
-            print(f"reverted {main_py} from {orig}")
-        else:
+        done = False
+        for live in (main_py, os.path.join(args.dora_dir, "utils.py")):
+            backup = live + ".orig"
+            if os.path.exists(backup):
+                shutil.copy2(backup, live)
+                print(f"reverted {live} from {backup}")
+                done = True
+        if not done:
             print("nothing to revert")
         return
 
@@ -116,11 +134,40 @@ def main():
             sys.exit("could not find `embed_dim = student.embed_dim`")
         applied.append(f"pretrained init ({n})")
 
+    # 4. upstream imports WT_dataset_1vid unconditionally, and WTDataloader.py
+    #    imports decord at module scope. decord has no Windows wheel and its
+    #    Linux wheel sometimes fails to build, so main.py could not even start
+    #    without it -- despite MammalNetClipDataset never needing it (it falls
+    #    back to cv2). Make the upstream path optional instead.
+    if "WT_dataset_1vid = None" not in src:
+        old_imp = "from WTDataloader import WT_dataset_1vid"
+        if old_imp in src:
+            src = src.replace(old_imp, OPTIONAL_DECORD_IMPORT, 1)
+            applied.append("optional decord import (1)")
+
     if "import os" not in src.split("def ")[0]:
         src = "import os\n" + src
         applied.append("import os")
 
     open(main_py, "w", encoding="utf-8", newline="").write(src)
+
+    # 4. utils.py hard-codes backend="nccl", which does not exist on Windows or
+    #    on a CPU-only box, so the training code cannot even be smoke-tested off
+    #    Linux. An env var keeps the Colab default untouched while allowing
+    #    DORA_DIST_BACKEND=gloo locally.
+    utils_py = os.path.join(args.dora_dir, "utils.py")
+    if os.path.exists(utils_py):
+        u_orig = utils_py + ".orig"
+        if not os.path.exists(u_orig):
+            shutil.copy2(utils_py, u_orig)
+        u = open(u_orig, encoding="utf-8", newline="").read()
+        if 'DORA_DIST_BACKEND' not in u:
+            u2, n = re.subn(r'backend="nccl"',
+                            'backend=os.environ.get("DORA_DIST_BACKEND", "nccl")',
+                            u, count=1)
+            if n:
+                open(utils_py, "w", encoding="utf-8", newline="").write(u2)
+                applied.append(f"utils.py dist backend ({n})")
 
     for name in ("clip_dataset.py", "dora_finetune_utils.py"):
         shutil.copy2(os.path.join(HERE, "cvdora", name),
