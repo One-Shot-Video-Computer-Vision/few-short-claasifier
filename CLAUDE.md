@@ -645,16 +645,40 @@ animal fills the frame, does not address an 6%-of-frame animal on an unfamiliar
 background. Whether DoRA's object-centric attention does is the project's
 actual hypothesis.
 
-### Still needed from Art before model C can train
+### Art's bundle, as measured 7 Dec 2026 (`mammalnet_segments/`)
 
-1. **The clip bundle itself (2.1 GB, 758 segments).** Only Art's *frames* have
-   arrived (`mammalnet_frames_full/`, 4,286 JPEGs from 600 clips). Frames
-   cannot train DoRA, which reads video.
-2. Confirmation that the clips really are 5 fps (stated, not yet verified
-   here), and a count, since 600 clips carry frames but the bundle is 758.
-3. Scene cuts must then be computed on them: `scripts/detect_cuts.py
-   --step-between-clips 5 --out outputs/scene_cuts_art.csv`. Art's repo has no
-   cut detection; this is ours.
+Arrived and verified. Several of the estimates made from `frame_index.csv`
+before it came were wrong, and the real numbers are better:
+
+| | measured |
+|---|---|
+| segments / hours | **758 / 11.8 h**, from 533 YouTube videos |
+| fps | **5, confirmed with ffprobe** on the files, not just stated |
+| length | median 31 s, mean 56 s, min **8.0 s**, max 488 s |
+| clips too short for a window | **0** (I had estimated ~88, one at 0 s: wrong) |
+| clips under 10 s | 51 |
+| classes | 10, incl. `coyote_proxy` (wolf) and `rodent` |
+
+`segments.csv` carries `path, clip, youtube_id, class, segment, start_s, end_s,
+duration_s, fps, width, height`. Note `clip` is the **source video**, not the
+segment file, and 85 videos contribute more than one segment, so matching the
+two bundles on `clip` is wrong.
+
+**Frames vs clips agree to within 4.5%.** Of 4,165 frames whose video is in the
+clip bundle, **4,095 (98%) fall inside a trimmed segment**; 70 fall outside,
+and a further 121 frames belong to 56 videos that have no clip in the bundle.
+So Art's existing frame set is usable, though its 8-frames-per-video positions
+do not coincide with the window starts DoRA reads.
+
+**Scene cuts, ours (`outputs/scene_cuts_art.csv`):** 430/758 clips (57%) have
+none, mean 3.62 cuts per minute, and **597 of 2,999 windows (20%) straddle
+one** -- a denser cut rate than our own clips' 16%, as short edited YouTube
+segments would suggest. **2,402 clean windows remain = 150 steps/epoch at
+batch 16**, so 20 epochs is 3,000 steps, about 1 h on an A100.
+
+`data/frames_art/` re-extracts Task 2's frames from these clips at the same
+w=4 / step=5, through the same dataset class the trainer uses, so A' can see
+exactly the frames C trains on instead of 8 per video at unrelated positions.
 
 ### Told to the team, 7 Dec 2026
 

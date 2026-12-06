@@ -34,3 +34,6 @@ deliver/*.tar
 deliver/*/*.tar
 deliver/*/*.csv
 mammalnet_frames_full/
+
+# Art's clip bundle: 2.2 GB of downloaded video, shared over Drive
+mammalnet_segments/
