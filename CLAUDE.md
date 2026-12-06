@@ -614,18 +614,36 @@ one** -- a dense cut rate, as short edited YouTube segments would suggest.
 **2,402 clean windows remain = 150 steps/epoch at
 batch 16**, so 20 epochs is 3,000 steps.
 
-How long that takes was never measured -- the first run died on memory before
-completing a step -- and the estimate given at the time, 1 h on an A100, came
-from the same count that was wrong by 1.8x (section 11.10). Scaled for that it
-is nearer 2 h, and the ratios between cards are firmer than the absolute
-figure: L4 roughly 2.6x the A100, T4 roughly 4.8x. **Take the number from the
-smoke test, which prints seconds per step, and multiply by the step count** --
-not from any estimate in this file.
+### The run, measured 7 Dec 2026 (supersedes every estimate above)
 
-Which card also decides the batch, because 13.06 GiB at batch 16 is measured:
-**A100 (40 GB) and L4 (22.5 GiB) both fit batch 16; a T4 (14.56 GiB) does not
-and needs 8**, which doubles the step count for the same data. C and A' must
-use the same batch, so this choice propagates to Task 2.
+Model C started training on a **Colab L4 (22.03 GiB)** and these are its own
+reported figures, not predictions:
+
+| | measured |
+|---|---|
+| `--batch_size_per_gpu` | **8** |
+| peak memory | **16,027 MiB = 15.7 GiB** |
+| time per step | **1.59 s** |
+| steps | **300 per epoch x 20 = 6,000** |
+| wall clock | **~2.7 h** (~8 min per epoch) |
+| dataloader wait | **0.0001 s/step** -- `--num_workers 8` keeps up easily |
+| loss, epoch 0 | 11.51 rising to ~11.90 over 70 steps |
+
+**Batch 8 costs 15.7 GiB, not the 10-12 the estimates said.** So batch 12 would
+have needed ~23.5 GiB and OOMed this card too; extrapolating, batch 16 needs
+~31 GiB, which fits a 40 GB A100 after all. Memory is linear in batch and
+**15.7 GiB at batch 8 is the only figure here that was actually observed** --
+every other number in this file derived from token counting was wrong at least
+once, twice by a factor of about two.
+
+The rising loss is expected, not a warning sign. `--out_dim 65536` makes the
+cross-entropy of a uniform prediction ln(65536) = 11.09, so 11.5-11.9 is
+initialisation level, and `--warmup_epochs 2` holds the learning rate near zero
+for the first 600 steps, so nothing can descend yet. **What to watch is a `nan`
+or a jump of several units** (see the fp16 note below), not a slow drift.
+
+C and A' must use the **same batch**, so A' is batch 8 too: 4,258 frames give
+532 steps/epoch, and about 11 epochs reaches C's 6,000 steps.
 
 Task 2 uses **Art's own frame bundle**, which is role A's deliverable. I began
 re-extracting frames at the window starts DoRA reads, on the argument that
