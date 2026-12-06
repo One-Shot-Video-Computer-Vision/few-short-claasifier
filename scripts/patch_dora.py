@@ -151,23 +151,45 @@ def main():
 
     open(main_py, "w", encoding="utf-8", newline="").write(src)
 
-    # 4. utils.py hard-codes backend="nccl", which does not exist on Windows or
-    #    on a CPU-only box, so the training code cannot even be smoke-tested off
-    #    Linux. An env var keeps the Colab default untouched while allowing
-    #    DORA_DIST_BACKEND=gloo locally.
+    # 5 and 6, both in utils.py.
     utils_py = os.path.join(args.dora_dir, "utils.py")
     if os.path.exists(utils_py):
         u_orig = utils_py + ".orig"
         if not os.path.exists(u_orig):
             shutil.copy2(utils_py, u_orig)
         u = open(u_orig, encoding="utf-8", newline="").read()
-        if 'DORA_DIST_BACKEND' not in u:
-            u2, n = re.subn(r'backend="nccl"',
-                            'backend=os.environ.get("DORA_DIST_BACKEND", "nccl")',
-                            u, count=1)
-            if n:
-                open(utils_py, "w", encoding="utf-8", newline="").write(u2)
-                applied.append(f"utils.py dist backend ({n})")
+        u_applied = []
+
+        # 5. backend="nccl" is hard-coded, and NCCL does not exist on Windows or
+        #    on a CPU-only box, so the training code could not be smoke-tested
+        #    off Linux. The env var leaves Colab untouched and allows
+        #    DORA_DIST_BACKEND=gloo locally.
+        u2, n = re.subn(r'backend="nccl"',
+                        'backend=os.environ.get("DORA_DIST_BACKEND", "nccl")',
+                        u, count=1)
+        if n:
+            u, _ = u2, u_applied.append(f"dist backend ({n})")
+
+        # 6. PyTorch 2.6 flipped torch.load's weights_only default to True, and
+        #    upstream calls it bare. A DoRA checkpoint carries the args Namespace
+        #    and DINOLoss state holding numpy scalars, none of them allowlisted,
+        #    so resuming dies with
+        #        UnpicklingError: Unsupported global: numpy._core.multiarray.scalar
+        #    before step 1 -- after an epoch of training has already been paid
+        #    for. Loading a backbone-only file works, which is why this only
+        #    appears on resume and not at --pretrained_weights. We wrote the
+        #    checkpoint ourselves, so weights_only=False is the trusted case the
+        #    error message describes.
+        u2, n = re.subn(r'torch\.load\((\w+), map_location="cpu"\)',
+                        lambda m: 'torch.load(' + m.group(1) +
+                                  ', map_location=\"cpu\", weights_only=False)',
+                        u)
+        if n:
+            u, _ = u2, u_applied.append(f"torch.load weights_only ({n})")
+
+        if u_applied:
+            open(utils_py, "w", encoding="utf-8", newline="").write(u)
+            applied.append("utils.py " + " + ".join(u_applied))
 
     for name in ("clip_dataset.py", "dora_finetune_utils.py"):
         shutil.copy2(os.path.join(HERE, "cvdora", name),
