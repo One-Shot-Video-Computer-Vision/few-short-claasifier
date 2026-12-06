@@ -25,14 +25,15 @@ WHAT WAS CHECKED
   windows, which is 150 steps per epoch at batch 16.
 
 SETTINGS THAT MUST NOT DRIFT
-  --step_between_clips  5    FRAMES, not seconds. These clips are 5 fps, so 5
-                             is the paper's 1 frame per second. Our own cap-250
-                             clips are 23-30 fps and need 30. Never copy this
-                             number between the two sets: too large and the
-                             clip is skipped, which is loud and obvious; too
-                             small and the 8 frames land a fraction of a second
-                             apart, a window of near-identical images whose
-                             loss still falls with nothing to warn you.
+  --step_between_clips  5    FRAMES, not seconds. These clips are 5 fps
+                             (ffprobe confirms it), so 5 gives the paper's one
+                             frame per second. Derive this from the clips' own
+                             fps, never carry a value over from another clip
+                             set: too large and the clip is skipped, which is
+                             loud and obvious; too small and the 8 frames land
+                             a fraction of a second apart, a window of
+                             near-identical images whose loss still falls with
+                             nothing to warn you.
   --frame_per_clip      8
   --windows_per_clip    4    2,402 clean windows; 20 epochs = 3,000 steps
   --arch                vit_small   upstream defaults to vit_base

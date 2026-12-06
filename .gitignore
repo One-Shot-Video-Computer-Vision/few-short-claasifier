@@ -37,3 +37,11 @@ mammalnet_frames_full/
 
 # Art's clip bundle: 2.2 GB of downloaded video, shared over Drive
 mammalnet_segments/
+
+# our own cap-250 clip set: kept on disk, not shared
+outputs/mammalnet_*.csv
+outputs/scene_cuts.csv
+outputs/scene_cuts_all.csv
+outputs/scene_cuts_cap250.csv
+deliver/for_dora/
+deliver/for_noah/

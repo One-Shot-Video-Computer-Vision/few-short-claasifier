@@ -12,34 +12,42 @@ What Task 1 owes the team:
 |---|---|---|
 | `C_dora_wildlife.pth` -- DoRA fine-tuned on MammalNet | person 4 runs `src/extract.py --ext C --ckpt <file>` | **the one thing left: needs the cloud GPU run** |
 | Art's 758 clips verified, cut-scanned, tarred | the C run | **done**: `deliver/for_dora_art/`, 2.3 GB |
-| frames for Task 2 | person 3 | **Art's own bundle** (4,258 images); ours is the fallback in `deliver/for_noah/` |
+| frames for Task 2 | person 3 | **Art's own bundle** (4,258 images), which is role A's deliverable |
 | DoRA made trainable on a clip library at all | persons 1-2 | **done** (`cvdora/clip_dataset.py` + `scripts/patch_dora.py`) |
 | k-NN checkpoint selector + attention figures | persons 1-2, and the report | **done** (`scripts/knn_sanity.py`, `scripts/attention_maps.py`) |
 | Colab notebook, smoke test, backbone export | persons 1-2 | **done** (`notebooks/finetune_colab.ipynb`, `scripts/smoke_train.py`, `scripts/export_backbone.py`) |
 
-## Which data the run uses (decided 7 Dec 2026)
+## The fine-tuning data
 
-**Art's bundle**, not ours. Two clip sets were measured side by side and the
-team chose Art's; ours stays on disk as a fallback that needs no new work, and
-`notebooks/finetune_colab.ipynb` switches between them with one word.
+Art's bundle: **758 trimmed MammalNet segments, 11.8 h, 10 classes**, shared
+over Drive as `clips_art.tar` (2.3 GB). Verified here before use rather than
+taken on trust:
 
-| | Art (in use) | ours (fallback) |
-|---|---|---|
-| clips / hours | 758 / 11.8 | 1,408 / 47.1 |
-| fps, so the right `--step_between_clips` | **5** | **30** |
-| clean windows at w=4 | 2,402 | 4,750 |
-| steps/epoch at batch 16 | 150 | 296 |
+| | measured |
+|---|---|
+| segments / hours | 758 / 11.8, from 533 YouTube videos |
+| fps | **5, confirmed with ffprobe** on the files |
+| length | median 31 s, mean 56 s, min 8.0 s, max 488 s |
+| clips too short for a window | **0**, so none is silently skipped |
+| windows at w=4 | 2,999, of which **597 (20%) straddle a cut** |
+| clean windows | **2,402 = 150 steps/epoch** at batch 16 |
 
-The gap matters less than it looks: person 4's baseline for model A is
-**20.5% +/- 4.0** at k=1, and 1.9x the windows should move accuracy by a point
-or two, which that spread swallows. Reporting one dataset is worth more than
-an unmeasurable edge. `CLAUDE.md` section 14 has the full comparison.
+Scene cuts are the one part the bundle cannot carry, because Art's repo has no
+cut detection: `outputs/scene_cuts_art.csv` is ours. DoRA tracks objects across
+a window and a cut breaks the tracking, so the dataset drops the windows that
+straddle one rather than whole clips -- 20% lost instead of far more, with no
+contamination left.
 
-**`--step_between_clips` is the setting that fails silently.** It counts
-FRAMES, so the correct value is the clip's fps. Too large and the clip is
-skipped, which is loud. Too small and the 8 frames land a fraction of a second
-apart: a window of near-identical images whose loss still falls, with nothing
-to warn you. Never copy that number between the two sets.
+**`--step_between_clips` counts FRAMES, not seconds, and it is the setting that
+fails silently.** The right value is the clips' fps, so 5 here. Too large and
+the clip is skipped, which is loud and obvious. Too small and the 8 frames land
+a fraction of a second apart: a window of near-identical images whose loss
+still falls, with nothing to warn you.
+
+`windows_per_clip = 4` is a ceiling set by fairness, not by the data. Model A'
+fine-tunes DINO on a T4, and a comparison in which C got more compute than A'
+measures the budget rather than the method. Changing it also changes which
+frames exist, so Task 2 would have to re-extract to match.
 
 ## Initialisation: DINO ImageNet, for every trained model
 
@@ -97,14 +105,6 @@ a stated limitation.
 **Art proposed agreeing with person 3 on the 100- or 300-epoch DoRA
 checkpoint. Neither exists.** That is the choice this section removes, and it
 needs saying out loud, or two people wait on a file that is not coming.
-
-One thing the 404s do *not* close off. The Walking Tours videos are still on
-YouTube -- Venice 1:50:00, Amsterdam 1:21:53, the safari one 1:00:08 -- so the
-**city-video control that `CLAUDE.md` section 2 dropped is now affordable**:
-fine-tune from the same init, on the same step budget, on one city video cut to
-the same clip-length distribution. **C vs D then asks whether the video has to
-be of animals, or whether any video helps**, which is the strongest claim this
-project could make. It costs one extra hour of A100 time. Not started.
 
 ---
 

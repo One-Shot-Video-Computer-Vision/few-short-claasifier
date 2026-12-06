@@ -175,7 +175,7 @@ them after a fresh clone, or earlier models drop out of `summary.csv`.
 
 ## Limitations to report
 
-No non-animal-video control (the "city video" model D was dropped); 11 classes;
+No non-animal-video control; 11 classes;
 only 3 species unseen in the video data; day/night labels approximate;
 MammalNet's genus-level labels only approximate the camera-trap species; and
 model B could not be obtained, so the comparison against the published DoRA

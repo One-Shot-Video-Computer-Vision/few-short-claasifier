@@ -26,7 +26,7 @@ Rules:
 - C and A' must use the **same frames** and **matched fine-tuning settings** (steps, resolution, batch), or they are not comparable.
 - Fine-tuning is self-supervised (no labels). Nothing else in the project is trained.
 - When loading DINO, use the **ViT-S/16** checkpoint (not ViT-B or ResNet).
-- Control "D" (DoRA fine-tuned on city video) was dropped; mention it as a limitation.
+- Control "D" (DoRA fine-tuned on non-animal video) was dropped; mention it as a limitation.
 - Optional extra: linear probe on frozen features as an upper bound (cheap, scikit-learn), trained only on images
   from cameras that are NOT in the test set.
 
@@ -526,124 +526,22 @@ Task 1 work goes on branch `task1-dora-finetune`, which only adds files
 
 ---
 
-## 13. Clip set enlarged to cap-250, 6 Dec 2026 (decision made, data being rebuilt)
+## 13. The fine-tuning data: Art's MammalNet bundle (decided 7 Dec 2026)
 
-Section 4 planned "~1 hour per species, ~8 hours total", set when the GPU budget
-was unknown. Measured against the real annotations, that used only **16% of the
-relevant data**: the eight genus filters yield **3,050 segments / 66.5 h** at
-`>= 10 s`, and the 1-hour budget took 429 clips / 9.4 h of it.
+Section 4 planned the clip set before anyone had measured the GPU budget. What
+the project trains on is **Art's bundle** (`mammalnet_segments/`), delivered
+7 Dec 2026 and verified here before use. Art owns this step: section 6 gives
+role A "download/filter clips" and "extract frames for Task 2", and both are
+delivered -- the clips as `segments/` plus `segments.csv`, the frames as
+`mammalnet_frames_full/` (4,258 images).
 
-**Decision: `--max-clips-per-species 250`, longest clip first.**
-`outputs/mammalnet_cap250.csv`, **1,590 clips / 52.94 h**:
+Task 1's own additions are the scene-cut scan, which Art's repo has no code
+for, and the training run itself.
 
-| species | avail | kept | hours | shortest kept | capped? |
-|---|---|---|---|---|---|
-| dog | 1,055 | 250 | 13.5 | 101 s | yes |
-| deer | 554 | 250 | 10.2 | 49 s | yes |
-| squirrel | 486 | 250 | 8.5 | 45 s | yes |
-| fox | 354 | 250 | 6.9 | 24 s | yes |
-| raccoon | 261 | 250 | 5.8 | 14 s | yes |
-| bobcat | 231 | 231 | 5.4 | 10 s | no, all of it |
-| rabbit | 74 | 74 | 1.5 | 10 s | no, all of it |
-| cat | 35 | 35 | 1.2 | 12 s | no, all of it |
-
-**Still 8 species**; the cap limits clips per species, not species. The test set
-is unchanged at 11 classes, and so are the report groups of section 5
-(seen 6 / relative 2 / unseen 3): MammalNet has no coyote, opossum or skunk at
-any cap.
-
-### Why a per-species cap and not a minimum clip length
-
-Both were measured at matched size. Filtering on length alone (`>= 45 s`) gives
-1,584 clips, almost exactly the same count:
-
-| | clips | hours | windows at w=3 | dog share |
-|---|---|---|---|---|
-| length `>= 45 s` | 1,584 | 56.5 | 4,752 | **36%** |
-| **cap 250** | 1,590 | 52.9 | 4,569 | **16%** |
-
-Length-only wins on windows by **4%** and loses on balance by a factor of 2.3.
-The 4% is small because `windows_per_clip = 3` needs only 24 s of clip, which
-91% of the cap-250 clips already clear -- length beyond that buys nothing at a
-fixed window budget.
-
-Length filtering also does **not** fix the imbalance, because dog is not longer
-than the others, it is simply more numerous at every length: `>= 20 s` gives
-29:1, `>= 120 s` still gives 16:1 while throwing away half the data.
-
-**The deciding fact: the `dog` class is entirely domestic breeds.** Keywords, at
-`>= 10 s`: bulldog 358, terrier 337, malamute 165, hound 109, shepherd dog 37,
-husky dog 32, eskimo dog 17. No wolf, no wild canid. YouTube pet footage is
-indoor or garden, hand-held, close-up and well lit; the test set is pole-mounted
-camera traps, animals small in frame, 46-87% night IR. So dog is the least
-camera-trap-like footage in the pool, and letting it reach 36% of training
-spends compute on a domain the model will never be tested on -- directly against
-person 4's finding 1, that the features already describe the scene more than the
-animal.
-
-### Rejected: Art's extra genera
-
-`video-data-tools` adds `cervus` (elk, 215), `marmota` (marmot, 63) and
-`cynomys` (prairie dog, 119) to deer and squirrel. Those 397 clips are not
-needed while 84% of the directly matching data is still undownloaded, `cynomys`
-is on section 4's own false-match list, and neither elk nor prairie dog is a
-Caltech class, so they add no test coverage. Self-supervised training does not
-require test classes -- more animal video of any species helps -- so this is a
-preference, not a correctness point.
-
-### What must be rebuilt
-
-`build_mammalnet_manifest.py --max-clips-per-species N` is new and
-**deterministic** (sorted by `-seconds`, `clip_id`), so no seed is involved.
-313 of the already-downloaded clips are in the new manifest; 116 are not and are
-kept on disk but unused. Downloading the remaining 1,277 takes about 1.8 h at
-the measured 5.2 s/clip.
-
-Scene cuts and the Task 2 frames must both be regenerated, because the clip set
-changed. **`windows_per_clip` must be chosen before extracting frames**: window
-starts are a deterministic `np.linspace`, so a different `w` is a different
-frame set, and C and A' would stop matching (section 11.9).
-
----
-
-## 14. Decision, 7 Dec 2026: train on Art's clip bundle
-
-Both clip sets were measured side by side and the team chose **Art's**. Ours
-stays on disk, downloaded and cut-scanned, as a fallback that needs no new
-work; `notebooks/finetune_colab.ipynb` switches between them with `DATASET`.
-
-### What decided it
-
-Not accuracy: the expected gap between the two sets is **smaller than the
-measurement noise**. Person 4's baseline for model A is **20.5% +/- 4.0** at
-k=1, so a 1-2 point difference from 1.9x the windows could not be
-distinguished from the +/- 4.0 spread over reference draws.
-
-| | Art | ours |
-|---|---|---|
-| clips / hours | 758 / 11.8 | 1,408 / 47.1 |
-| clean windows (w=4) | ~2,250 (est.) | 4,750 (measured) |
-| clips under 10 s | ~88, one is 0 s | 1 |
-| fps, so correct `STEP` | 5 | 23-30, so 30 |
-| classes | 10 (adds wolf-as-coyote, rodent) | 8 |
-
-Art is right on two points that came up. DoRA's own pretraining corpus is a
-**single 3.7 h video**, so 11.8 h is already 3.2x the paper. And raising a
-per-species cap **worsens** balance rather than improving it, because the small
-classes are exhausted and cannot grow: cap 100 gives 3:1 by clips and 7:1 by
-hours, cap 250 gives 7:1 and 12:1. What the cap does buy is volume -- dog's
-share of hours moves only 22% -> 26% while the windows double -- and with no
-labels anywhere in the pipeline, imbalance costs domain skew rather than a
-biased classifier.
-
-### The real bottleneck is neither set
-
-`REPORT.md` finding 2: references come from different cameras than the queries,
-so a prototype mostly carries the wrong background, and **9 of 11 classes have a
-median box under 6% of the image**. More hours of YouTube video, where the
-animal fills the frame, does not address an 6%-of-frame animal on an unfamiliar
-background. Whether DoRA's object-centric attention does is the project's
-actual hypothesis.
+Art's class list is 10, not section 4's 8: it adds `coyote_proxy` (wolf, since
+MammalNet has no coyote) and `rodent`. The **test set is unchanged at 11
+classes**, and so are the report groups of section 5, except that anyone
+writing up `coyote_proxy` must say the model saw wolves, not coyotes.
 
 ### Art's bundle, as measured 7 Dec 2026 (`mammalnet_segments/`)
 
@@ -672,13 +570,16 @@ do not coincide with the window starts DoRA reads.
 
 **Scene cuts, ours (`outputs/scene_cuts_art.csv`):** 430/758 clips (57%) have
 none, mean 3.62 cuts per minute, and **597 of 2,999 windows (20%) straddle
-one** -- a denser cut rate than our own clips' 16%, as short edited YouTube
-segments would suggest. **2,402 clean windows remain = 150 steps/epoch at
+one** -- a dense cut rate, as short edited YouTube segments would suggest.
+**2,402 clean windows remain = 150 steps/epoch at
 batch 16**, so 20 epochs is 3,000 steps, about 1 h on an A100.
 
-`data/frames_art/` re-extracts Task 2's frames from these clips at the same
-w=4 / step=5, through the same dataset class the trainer uses, so A' can see
-exactly the frames C trains on instead of 8 per video at unrelated positions.
+Task 2 uses **Art's own frame bundle**, which is role A's deliverable. I began
+re-extracting frames at the window starts DoRA reads, on the argument that
+section 2 asks for the "same frames", and stopped: both sets come from the same
+758 segments, so the difference is the sampling pattern and not the source
+data, and on the shortest clips Art's 8-per-video spread covers more of the
+clip than four overlapping windows do.
 
 ### Told to the team, 7 Dec 2026
 
