@@ -419,7 +419,28 @@ forward, loss and backward from `train_one_epoch` -- same augmentation, same
 without DDP. On CPU: 2 steps, loss 8.5683 then 8.6286, both finite, at
 ~5 s/step for batch 1 with 2 local crops. Crop shapes confirmed as
 `(B, 8, 3, 224, 224)` for the global and `(B, 8, 3, 112, 112)` for each local.
-So one sample is 7 crops x 8 frames = 56 images through the ViT.
+
+**That "7 crops" undercounts the student, and the error cost a run.** `MOT`
+returns one masked global view **per discovered object**, k = 3 (fixed in
+`utils.MOT` as `random.sample(range(...), 3)`), and `main.py` line 384 loops
+over them, keeping all three graphs alive in a list until the loss is built.
+So the student sees 3 masked globals + 6 locals = **9 crops x 8 frames = 72
+images**, and per sample that is 3x8x197 + 6x8x50 = **7,128 tokens**, of which
+the globals are two thirds. Reading "2 global + 6 local" from the README and
+assuming the locals dominate predicted 6-7 GiB at batch 16; the real figure is
+**13.06 GiB**, which OOMs a T4's 14.56 GiB in `fc1`. Consequences:
+**batch 8 on a T4, batch 16 needs an A100**, and lowering
+`--local_crops_number` is nearly useless (6 -> 4 saves ~11%, not the ~40% a
+locals-dominated count implies).
+
+For comparison, DINO sees 2x197 + 6x37 = **616 tokens** per sample, there being
+no frame dimension and its locals being 96 px: **11.6x lighter**. So A' fits in
+~1.1 GiB at batch 16 and finishes in well under an hour on a T4, while C needs
+the A100 for the same batch. Matching the two is therefore about steps and
+batch, not hardware: at batch 16, C's 2,402 windows give 150 steps/epoch and 20
+epochs = 3,000 steps, so A''s 4,258 frames at 266 steps/epoch need **~11
+epochs**, and its DINO defaults must be changed in three places
+(`--local_crops_number` 8 -> 6, `--batch_size_per_gpu` 64 -> 16, epochs).
 
 **The augmentation is not what section 9 says.** The global crop is **224**,
 not 300: `init_aug` does `RandomResizedCropVideo(300, (0.2, 1))` and then
