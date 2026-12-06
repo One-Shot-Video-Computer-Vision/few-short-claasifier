@@ -593,7 +593,20 @@ do not coincide with the window starts DoRA reads.
 none, mean 3.62 cuts per minute, and **597 of 2,999 windows (20%) straddle
 one** -- a dense cut rate, as short edited YouTube segments would suggest.
 **2,402 clean windows remain = 150 steps/epoch at
-batch 16**, so 20 epochs is 3,000 steps, about 1 h on an A100.
+batch 16**, so 20 epochs is 3,000 steps.
+
+How long that takes was never measured -- the first run died on memory before
+completing a step -- and the estimate given at the time, 1 h on an A100, came
+from the same count that was wrong by 1.8x (section 11.10). Scaled for that it
+is nearer 2 h, and the ratios between cards are firmer than the absolute
+figure: L4 roughly 2.6x the A100, T4 roughly 4.8x. **Take the number from the
+smoke test, which prints seconds per step, and multiply by the step count** --
+not from any estimate in this file.
+
+Which card also decides the batch, because 13.06 GiB at batch 16 is measured:
+**A100 (40 GB) and L4 (22.5 GiB) both fit batch 16; a T4 (14.56 GiB) does not
+and needs 8**, which doubles the step count for the same data. C and A' must
+use the same batch, so this choice propagates to Task 2.
 
 Task 2 uses **Art's own frame bundle**, which is role A's deliverable. I began
 re-extracting frames at the window starts DoRA reads, on the argument that
