@@ -337,6 +337,14 @@ Recommended fine-tuning config:
   LF as CRLF and `diff` reports every line as changed, making the patch unreviewable.
 - Python's `__pycache__` can serve a stale module within ~2 s of an edit on
   Windows; a filter that "does nothing" immediately after editing may be stale.
+- The generator for `notebooks/finetune_colab.ipynb` split each cell's text on
+  newlines without keeping them, so every `source` entry was a bare line.
+  nbformat wants one list entry per line, each still ENDING in a newline
+  character; without them Jupyter joins the lines into one, so the config cell
+  collapsed to `ARCH = 'vit_small'  # ...commentEPOCHS = 15BATCH = 16` and set
+  only `ARCH`. All 20 cells were affected and the notebook could not have run.
+  A notebook that was never executed is not a tested notebook, and
+  `smoke_train.py` passing says nothing about it.
 
 ### 11.9 Task 1 role A: completed 6 Dec 2026
 
@@ -515,3 +523,83 @@ Task 1 work goes on branch `task1-dora-finetune`, which only adds files
   pretrained DoRA (B): do this next", says to download the checkpoint in a
   browser because "Google Drive blocks scripted downloads". Those are the same
   two links that 404 (section 11.1). A browser gets 404 too. They need telling.
+
+---
+
+## 13. Clip set enlarged to cap-250, 6 Dec 2026 (decision made, data being rebuilt)
+
+Section 4 planned "~1 hour per species, ~8 hours total", set when the GPU budget
+was unknown. Measured against the real annotations, that used only **16% of the
+relevant data**: the eight genus filters yield **3,050 segments / 66.5 h** at
+`>= 10 s`, and the 1-hour budget took 429 clips / 9.4 h of it.
+
+**Decision: `--max-clips-per-species 250`, longest clip first.**
+`outputs/mammalnet_cap250.csv`, **1,590 clips / 52.94 h**:
+
+| species | avail | kept | hours | shortest kept | capped? |
+|---|---|---|---|---|---|
+| dog | 1,055 | 250 | 13.5 | 101 s | yes |
+| deer | 554 | 250 | 10.2 | 49 s | yes |
+| squirrel | 486 | 250 | 8.5 | 45 s | yes |
+| fox | 354 | 250 | 6.9 | 24 s | yes |
+| raccoon | 261 | 250 | 5.8 | 14 s | yes |
+| bobcat | 231 | 231 | 5.4 | 10 s | no, all of it |
+| rabbit | 74 | 74 | 1.5 | 10 s | no, all of it |
+| cat | 35 | 35 | 1.2 | 12 s | no, all of it |
+
+**Still 8 species**; the cap limits clips per species, not species. The test set
+is unchanged at 11 classes, and so are the report groups of section 5
+(seen 6 / relative 2 / unseen 3): MammalNet has no coyote, opossum or skunk at
+any cap.
+
+### Why a per-species cap and not a minimum clip length
+
+Both were measured at matched size. Filtering on length alone (`>= 45 s`) gives
+1,584 clips, almost exactly the same count:
+
+| | clips | hours | windows at w=3 | dog share |
+|---|---|---|---|---|
+| length `>= 45 s` | 1,584 | 56.5 | 4,752 | **36%** |
+| **cap 250** | 1,590 | 52.9 | 4,569 | **16%** |
+
+Length-only wins on windows by **4%** and loses on balance by a factor of 2.3.
+The 4% is small because `windows_per_clip = 3` needs only 24 s of clip, which
+91% of the cap-250 clips already clear -- length beyond that buys nothing at a
+fixed window budget.
+
+Length filtering also does **not** fix the imbalance, because dog is not longer
+than the others, it is simply more numerous at every length: `>= 20 s` gives
+29:1, `>= 120 s` still gives 16:1 while throwing away half the data.
+
+**The deciding fact: the `dog` class is entirely domestic breeds.** Keywords, at
+`>= 10 s`: bulldog 358, terrier 337, malamute 165, hound 109, shepherd dog 37,
+husky dog 32, eskimo dog 17. No wolf, no wild canid. YouTube pet footage is
+indoor or garden, hand-held, close-up and well lit; the test set is pole-mounted
+camera traps, animals small in frame, 46-87% night IR. So dog is the least
+camera-trap-like footage in the pool, and letting it reach 36% of training
+spends compute on a domain the model will never be tested on -- directly against
+person 4's finding 1, that the features already describe the scene more than the
+animal.
+
+### Rejected: Art's extra genera
+
+`video-data-tools` adds `cervus` (elk, 215), `marmota` (marmot, 63) and
+`cynomys` (prairie dog, 119) to deer and squirrel. Those 397 clips are not
+needed while 84% of the directly matching data is still undownloaded, `cynomys`
+is on section 4's own false-match list, and neither elk nor prairie dog is a
+Caltech class, so they add no test coverage. Self-supervised training does not
+require test classes -- more animal video of any species helps -- so this is a
+preference, not a correctness point.
+
+### What must be rebuilt
+
+`build_mammalnet_manifest.py --max-clips-per-species N` is new and
+**deterministic** (sorted by `-seconds`, `clip_id`), so no seed is involved.
+313 of the already-downloaded clips are in the new manifest; 116 are not and are
+kept on disk but unused. Downloading the remaining 1,277 takes about 1.8 h at
+the measured 5.2 s/clip.
+
+Scene cuts and the Task 2 frames must both be regenerated, because the clip set
+changed. **`windows_per_clip` must be chosen before extracting frames**: window
+starts are a deterministic `np.linspace`, so a different `w` is a different
+frame set, and C and A' would stop matching (section 11.9).

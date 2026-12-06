@@ -59,6 +59,10 @@ def main():
     ap.add_argument("--min-seconds", type=float, default=10.0)
     ap.add_argument("--hours-per-species", type=float, default=1.0,
                     help="budget per species; 0 = keep everything")
+    ap.add_argument("--max-clips-per-species", type=int, default=0,
+                    help="cap clips per species, LONGEST first; 0 = off. "
+                         "Takes precedence over --hours-per-species, and is "
+                         "deterministic, so --seed does not apply to it.")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -91,7 +95,17 @@ def main():
     for sp in sorted(pool):
         rows = pool[sp]
         avail_h = sum(r["seconds"] for r in rows) / 3600
-        if args.hours_per_species > 0:
+        if args.max_clips_per_species > 0:
+            # Longest first, for two reasons. DoRA samples fixed-length windows,
+            # so a short clip yields one window however many frames the others
+            # have, while a long clip supplies several distinct ones. And the
+            # cap is what keeps one over-represented species (dog: 1055 clips,
+            # all domestic breeds) from dominating the training distribution.
+            # clip_id breaks ties, so the manifest is reproducible without a seed.
+            rows = sorted(rows, key=lambda r: (-r["seconds"], r["clip_id"]))
+            kept = rows[:args.max_clips_per_species]
+            used = sum(r["seconds"] for r in kept)
+        elif args.hours_per_species > 0:
             rng.shuffle(rows)
             budget = args.hours_per_species * 3600
             kept, used = [], 0.0
