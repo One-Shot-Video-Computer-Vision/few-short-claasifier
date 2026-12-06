@@ -645,6 +645,48 @@ or a jump of several units** (see the fp16 note below), not a slow drift.
 C and A' must use the **same batch**, so A' is batch 8 too: 4,258 frames give
 532 steps/epoch, and about 11 epochs reaches C's 6,000 steps.
 
+### The effective learning rate is 32x smaller than the one in the log
+
+`main.py` line 290 applies DINO's linear scaling rule:
+
+```python
+lr_schedule = utils.cosine_scheduler(
+    args.lr * (args.batch_size_per_gpu * utils.get_world_size()) / 256., ...
+```
+
+So the `lr: 0.0005` printed in the args dump is **not** the peak learning rate.
+At batch 8 on one GPU the peak is `0.0005 * 8 / 256` = **1.56e-5**, decaying by
+cosine to `min_lr` 1e-6. The log confirms it: at step 70 of a 600-step warmup it
+reads 0.000002, and 1.56e-5 * 70/600 = 1.8e-6.
+
+| run | total batch | peak lr |
+|---|---|---|
+| paper, 8 GPUs x 6 | 48 | 9.4e-5 |
+| paper, 8 A100s x 16 | 128 | 2.5e-4 |
+| **ours, 1 GPU x 8** | **8** | **1.56e-5** |
+
+**Ours is 6-16x below the paper's**, which is the scaling rule working as
+designed, not a bug -- but it is the project's main remaining risk. 6,000 steps
+at 1.56e-5 on a backbone Meta trained for 800 ImageNet epochs may barely move
+the weights, and "C is indistinguishable from A" would then say nothing about
+whether video helps, only that the update budget was too small. That distinction
+must be in the report either way.
+
+**Do not judge this from the loss.** Three things hold it up early and all are
+correct: `--freeze_last_layer 1` zeroes the head's last-layer gradients for the
+whole of epoch 0 (and our head is random, since the checkpoint is backbone
+only), the warmup keeps lr near zero for 600 steps, and DINO's loss compares the
+student against an EMA of itself, so it is a moving target that sits in a narrow
+band rather than descending like a supervised loss. Expect ~11.09 = ln(65536)
+as the uniform-prediction level.
+
+**Judge it from `knn_sanity.py` instead, and early.** `--saveckp_freq 3` gives
+`checkpoint0000.pth` and `checkpoint0003.pth`, the latter past warmup. Ranking
+A against C@0 and C@3 on the validation cameras costs about five minutes and
+does not interrupt training. If C@3 has moved from A at all, the budget is doing
+something and the run is worth finishing. If C@3 matches A to the digit, restart
+with `--lr 0.004`, which puts the peak at 1.25e-4, inside the paper's range.
+
 Task 2 uses **Art's own frame bundle**, which is role A's deliverable. I began
 re-extracting frames at the window starts DoRA reads, on the argument that
 section 2 asks for the "same frames", and stopped: both sets come from the same
