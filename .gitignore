@@ -1,8 +1,30 @@
+# ---- environments / caches ----
 .venv/
 __pycache__/
+*.pyc
+.DS_Store
+
+# ---- Task 3 (person 4): src/, runs/ ----
 data/images/
 data/meta/
-checkpoints/
 runs/*/features/
 runs/smoke/
-.DS_Store
+
+# ---- Task 1 (DoRA fine-tuning): cvdora/, scripts/, outputs/ ----
+# data/ is the MammalNet clips + CCT images, 4.7 GB: shared drive, not git.
+data/
+# model weights
+checkpoints/
+# read-only copy of upstream DoRA, kept for reference only
+vendor/
+# feature caches: rebuild with scripts/run_eval.py
+outputs/features/
+outputs/**/*.npz
+# run logs
+outputs/*.txt
+outputs/dora_readme.md
+
+# ...but the locked test-set file list and the manifests DO belong in git:
+!outputs/testset/
+!outputs/*.csv
+!outputs/results/

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cvdora"
+version = "0.1.0"
+description = "One-shot wildlife recognition with a video-fine-tuned DoRA backbone"
+requires-python = ">=3.9"
+dependencies = [
+  "torch", "torchvision", "numpy", "pillow",
+  "scikit-learn", "matplotlib", "pandas",
+  "opencv-python-headless", "yt-dlp", "gdown",
+]
+
+[tool.setuptools]
+packages = ["cvdora", "cvdora.third_party"]

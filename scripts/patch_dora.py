@@ -1,0 +1,137 @@
+#!/usr/bin/env python
+"""Patch a DoRA_ICLR24 checkout so it can fine-tune on many short clips.
+
+Upstream DoRA cannot do two things this project needs:
+  1. read a DIRECTORY of clips  -- `WT_dataset_1vid` takes one video file;
+  2. start from released weights -- main.py has no --pretrained_weights and
+     only auto-resumes a full <output_dir>/checkpoint.pth.
+
+This script makes exactly three edits to main.py and copies in two modules.
+It is idempotent, keeps main.py.orig, and prints a diff summary.
+
+  git clone https://github.com/shashankvkt/DoRA_ICLR24
+  python scripts/patch_dora.py --dora-dir DoRA_ICLR24
+"""
+import argparse, os, re, shutil, sys
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+NEW_ARGS = '''    # ---- added by scripts/patch_dora.py (capstone fine-tuning) ----
+    parser.add_argument('--pretrained_weights', default='', type=str,
+        help='Backbone checkpoint to initialise student+teacher from. Upstream '
+             'DoRA has no such flag; it only auto-resumes a full checkpoint.pth.')
+    parser.add_argument('--windows_per_clip', default=4, type=int,
+        help='Window starts sampled per clip when --data_path is a directory. '
+             'Sets the epoch length: epoch = n_clips * windows_per_clip.')
+    parser.add_argument('--cuts_csv', default='', type=str,
+        help='Scene-cut CSV from scripts/detect_cuts.py. Windows that straddle a '
+             'cut are dropped, because a cut breaks DoRA object tracking.')
+    parser.add_argument('--decode_backend', default='auto', type=str,
+        choices=['auto', 'decord', 'cv2'])
+    # ---------------------------------------------------------------
+    return parser'''
+
+NEW_DATASET = '''    # ---- patched by scripts/patch_dora.py ----
+    # A directory of clips (our MammalNet data) uses MammalNetClipDataset;
+    # a single video file keeps upstream's WT_dataset_1vid behaviour.
+    if os.path.isdir(args.data_path):
+        from clip_dataset import MammalNetClipDataset
+        dataset = MammalNetClipDataset(
+            args.data_path,
+            num_frames=args.frame_per_clip,
+            step_between_clips=args.step_between_clips,
+            windows_per_clip=args.windows_per_clip,
+            transform=transform,
+            backend=args.decode_backend,
+            cuts_csv=args.cuts_csv or None)
+    else:
+        dataset = WT_dataset_1vid(args.data_path,
+                    args.frame_per_clip,
+                    args.step_between_clips,
+                    transform=transform)
+    # ------------------------------------------'''
+
+NEW_INIT = '''    embed_dim = student.embed_dim
+
+    # ---- patched by scripts/patch_dora.py ----
+    # Fine-tune from released weights. Must happen BEFORE the MultiCropWrapper
+    # and DDP wrap, because the released checkpoints are backbone-only.
+    if getattr(args, 'pretrained_weights', ''):
+        from dora_finetune_utils import init_from_backbone
+        init_from_backbone(student, teacher, args.pretrained_weights)
+    # ------------------------------------------'''
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dora-dir", required=True)
+    ap.add_argument("--revert", action="store_true")
+    args = ap.parse_args()
+
+    main_py = os.path.join(args.dora_dir, "main.py")
+    if not os.path.exists(main_py):
+        sys.exit(f"no main.py in {args.dora_dir} -- is that a DoRA checkout?")
+    orig = main_py + ".orig"
+
+    if args.revert:
+        if os.path.exists(orig):
+            shutil.copy2(orig, main_py)
+            print(f"reverted {main_py} from {orig}")
+        else:
+            print("nothing to revert")
+        return
+
+    if not os.path.exists(orig):
+        shutil.copy2(main_py, orig)
+        print(f"backed up -> {orig}")
+
+    # newline="" preserves the file's existing line endings; without it
+    # Python rewrites LF as CRLF on Windows and `diff` reports every line
+    # as changed, which makes the patch impossible to review.
+    src = open(orig, encoding="utf-8", newline="").read()
+    applied = []
+
+    # 1. new argparse flags, inserted before `return parser`
+    if "--pretrained_weights" not in src:
+        src, n = re.subn(r"\n    return parser", "\n" + NEW_ARGS, src, count=1)
+        applied.append(f"argparse flags ({n})")
+
+    # 2. dataset construction
+    if "MammalNetClipDataset" not in src:
+        pat = re.compile(
+            r"[ \t]*dataset = WT_dataset_1vid\(args\.data_path,\s*\n"
+            r"[ \t]*args\.frame_per_clip,\s*\n"
+            r"[ \t]*args\.step_between_clips,\s*\n"
+            r"[ \t]*transform=transform\)[ \t]*")
+        src, n = pat.subn(NEW_DATASET, src, count=1)
+        if n == 0:
+            sys.exit("could not find the WT_dataset_1vid block -- upstream changed")
+        applied.append(f"dataset block ({n})")
+
+    # 3. pretrained init, right after embed_dim is read
+    if "init_from_backbone" not in src:
+        src, n = re.subn(r"[ \t]*embed_dim = student\.embed_dim",
+                         NEW_INIT, src, count=1)
+        if n == 0:
+            sys.exit("could not find `embed_dim = student.embed_dim`")
+        applied.append(f"pretrained init ({n})")
+
+    if "import os" not in src.split("def ")[0]:
+        src = "import os\n" + src
+        applied.append("import os")
+
+    open(main_py, "w", encoding="utf-8", newline="").write(src)
+
+    for name in ("clip_dataset.py", "dora_finetune_utils.py"):
+        shutil.copy2(os.path.join(HERE, "cvdora", name),
+                     os.path.join(args.dora_dir, name))
+        print(f"copied {name}")
+
+    # Always regenerated from the pristine .orig, so re-running is safe
+    # and always produces the same file.
+    print("\npatches applied (regenerated from .orig): " + ", ".join(applied))
+    print(f"\nverify with:  diff {orig} {main_py}")
+
+
+if __name__ == "__main__":
+    main()

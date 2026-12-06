@@ -1,0 +1,435 @@
+# Project context: One-shot wildlife recognition with a video-fine-tuned DoRA backbone
+
+Capstone project, team of 5, deadline **10 Dec 2026**. This file summarises every decision made so far.
+Treat it as the source of truth unless the user says otherwise. Do not guess where something is marked "unverified".
+
+## 1. Research question
+
+Does fine-tuning **DoRA** (a video self-supervised ViT, ICLR 2024) on **unlabelled wildlife video** improve
+**one-shot species classification** on camera-trap images under **domain shift**?
+
+- Domain shift studied: different camera / background, day vs night (IR, greyscale), near vs far animal.
+- One-shot = 1 reference image per species, classify new images by nearest prototype. No classifier is trained.
+- The project originally targeted Thai orchard plants (see the old proposal PDF); it **switched to wildlife**.
+  Plant-specific items (growth stage, orchard video) no longer apply.
+
+## 2. Models compared (all ViT-S/16, same architecture)
+
+| ID | Model | Trained by us? | Role |
+|----|-------|----------------|------|
+| **C** | DoRA, fine-tuned on wildlife video | yes (Task 1) | our method |
+| **B** | DoRA original (pretrained on WT-Venice) | no, load weights | main baseline: C vs B = effect of fine-tuning |
+| **A'** | DINO, fine-tuned on the *same frames* as C | yes (Task 2) | baseline: same data, image method vs video method |
+| **A** | DINO original (ImageNet) | no, load weights | reference row |
+
+Rules:
+- C and A' must use the **same frames** and **matched fine-tuning settings** (steps, resolution, batch), or they are not comparable.
+- Fine-tuning is self-supervised (no labels). Nothing else in the project is trained.
+- When loading DINO, use the **ViT-S/16** checkpoint (not ViT-B or ResNet).
+- Control "D" (DoRA fine-tuned on city video) was dropped; mention it as a limitation.
+- Optional extra: linear probe on frozen features as an upper bound (cheap, scikit-learn), trained only on images
+  from cameras that are NOT in the test set.
+
+## 3. Pipeline
+
+1. **Fine-tune backbone** (once): unlabelled animal video -> DoRA -> C (and DINO -> A').
+2. **Register**: 1 clear daytime reference image per species -> frozen backbone -> L2-normalised feature = prototype.
+3. **Predict**: test image -> feature -> cosine similarity to every prototype -> argmax = species.
+4. **Evaluate**: run 2-3 with A, B, A', C on the same test set. Repeat with many random reference draws,
+   report mean ± std of top-1 accuracy. Break results down by day/night, near/far, and seen/unseen-in-video species.
+   t-SNE plots of features for B vs C as illustration.
+
+- Few-shot (average features of k references) is a secondary result; one-shot is the main result.
+- Main-result references must be **daytime only**, otherwise the day/night shift disappears.
+
+## 4. Fine-tuning data: MammalNet trimmed clips
+
+Source: https://github.com/Vision-CAIR/MammalNet (paper: https://arxiv.org/pdf/2306.00576)
+Chosen over the Walking Tours safari video (59 min, unlabelled, species unknown).
+
+- Annotations: `wget https://mammalnet.s3.amazonaws.com/annotation.tar` (1.5 MB). Key file:
+  `annotation/detection_annotations.json`, keyed by YouTube id, with `taxnomy` (sic) -> `genus`, `keyword`
+  (common name), `duration` (full video, seconds), `annotations[].segment` [start, end] (trimmed clip), `fps`, `url`.
+- Use **trimmed clips** (segments), not full videos: trimmed = animal guaranteed on screen.
+  Trimmed length must be computed from `segment`, NOT from `duration`.
+- Drop segments shorter than 10 s (DoRA samples 8 frames at 1 fps per clip).
+- Full videos `full_video.tar.gz` are very large; check size before downloading.
+
+Matched species (trimmed, segments >= 10 s), after removing false matches:
+
+| Test species | Clips | Hours | Filter used | Note |
+|---|---|---|---|---|
+| dog | 1,055 | 22.8 | genus canis, drop wolf/coyote/jackal/dingo/fox keywords | domestic breeds |
+| deer | 554 | 12.3 | genus in deer, odocoileus, capreolus, dama, elaphurus | incl. white-tailed deer |
+| squirrel | 486 | 10.2 | genus squirrel | |
+| fox | 354 | 7.4 | genus fox, vulpes, urocyon; drop "flying" | incl. gray fox |
+| raccoon | 261 | 5.8 | genus procyon | |
+| bobcat | 231 | 5.4 | genus lynx | keyword only "lynx" |
+| rabbit | 74 | 1.5 | genus lepus | hares only (relative) |
+| cat | 35 | 1.2 | genus felis | wild cats only, no house cat |
+| coyote, opossum, skunk | 0 | - | - | not in MammalNet |
+
+False matches seen with loose keyword search (must exclude): prairie dog, raccoon dog, african wild dog,
+squirrel monkey (saimiri), flying fox (acerodon), clouded leopard (neofelis), pardofelis, foxhound.
+
+Plan: **~1 hour per species, ~8 hours total** (balanced, fits two fine-tuning runs). Increase only if GPU allows.
+
+Open checks (resolved 6 Dec 2026 -- see section 11):
+- [x] Trimmed vs full: **trimmed**. Manifest built, 379 clips downloaded (~10% YouTube attrition).
+- [x] Scene cuts: measured on all 429 clips. 63% of clips have no detected cut;
+      **14% of DoRA windows (236/1713) straddle a cut**. Verdict: do NOT split clips.
+      Instead pass `cuts_csv=` to `MammalNetClipDataset`, which drops only the
+      straddling windows (1713 -> 1477) and keeps each clip's clean windows.
+- [x] Does DoRA accept many short clips? **No** -- upstream reads ONE video file.
+      Fixed by `cvdora/clip_dataset.py` + `scripts/patch_dora.py`.
+- [x] Resume from checkpoint? **Yes**, automatic and full (student/teacher/optimizer/epoch),
+      but ONLY from `<output_dir>/checkpoint.pth`. There is no `--pretrained_weights`;
+      the patch adds one.
+- [x] Which checkpoints are released? Four were listed; **all four are now HTTP 404**.
+
+## 5. Test set: full Caltech Camera Traps, 11 classes
+
+Source: LILA BC, https://source.coop/agentmorris/lila-wildlife (Caltech Camera Traps section).
+243,100 images, 140 camera locations, CDLA-permissive licence.
+
+- Labels: `https://storage.googleapis.com/public-datasets-lila/caltechcameratraps/labels/caltech_camera_traps.json.zip`
+  -> `caltech_images_20210113.json` (COCO Camera Traps format; images have `location` (string), `seq_id`,
+  `frame_num`, `date_captured`, `file_name`).
+- Images (download only selected files): the HTTP form
+  `https://storage.googleapis.com/public-datasets-lila/caltech-unzipped/cct_images/<file_name>`
+  **is verified working** (6 Dec 2026) -- no `gsutil` needed. All 5,254 test-set images
+  downloaded with 0 failures.
+- **`bbox` is NOT in `caltech_images_20210113.json`** (0 of 245,118 annotations carry one),
+  so near/far analysis needs the separate LILA bbox file.
+- CCT20 (`.../caltechcameratraps/eccv_18_annotations.tar.gz`) is a subset of the full set; do NOT combine them
+  (duplicate images). Also note CCT20 stores `location` as int, the full set as string.
+
+Classes (verified counts from the full label file, single-label images only):
+
+| Class | Images | Sequences | Cameras | Night % (hour 18-6) | In MammalNet video |
+|---|---|---|---|---|---|
+| coyote | 16,342 | 11,118 | 95 | 64 | no |
+| deer | 12,191 | 7,032 | 62 | 50 | yes |
+| rabbit | 12,314 | 6,291 | 68 | 46 | relative (hare) |
+| opossum | 16,633 | 5,585 | 35 | 87 | no |
+| raccoon | 10,981 | 4,684 | 49 | 86 | yes |
+| bobcat | 7,916 | 3,743 | 81 | 63 | yes |
+| dog | 4,195 | 1,962 | 38 | 12 | yes |
+| squirrel | 4,432 | 1,748 | 46 | 1 | yes |
+| cat | 5,167 | 1,732 | 22 | 50 | relative (wild cats) |
+| skunk | 1,892 | 1,008 | 77 | 84 | no |
+| fox | 2,574 | 940 | 65 | 81 | yes |
+
+Excluded: empty, car, cow (3 cameras), bird and rodent (mixed groups), lizard, mountain_lion, badger, insect, pig, bat (<100 sequences).
+(Night % above was computed on the CCT20+full merged table; treat as approximate.)
+
+Test-set rules:
+- **References and queries must come from different cameras**, per species. Split each species' cameras
+  into a reference group (~1/3) and a query group (~2/3) with a fixed seed.
+- Sample **1 image per sequence** (cameras shoot bursts of 1-5 near-identical frames); middle frame is fine.
+- Queries: 300 per class = 3,300 images (alternative ~900 per class ~ 9,900; not yet decided).
+- References: daytime, clear, chosen by eye from ~30 candidates per class (the only manual step).
+- Keep a small validation split from cameras used in neither references nor queries, for checkpoint selection
+  (k-NN sanity check) and hyperparameter choice. **Never tune on the test set.**
+- Camera-trap images (including empty ones) must never be used for fine-tuning.
+- Day/night from timestamp is rough; better: detect greyscale (IR) images. Near/far: use bbox area
+  (bbox file on LILA, 35 MB), coverage unverified.
+- Day/night is confounded with species (opossum/raccoon/skunk mostly night, squirrel/dog mostly day);
+  analyse day vs night on coyote, deer, rabbit, bobcat, cat.
+- Report also by group: seen in video (dog, deer, squirrel, fox, raccoon, bobcat), relative (rabbit, cat),
+  unseen (coyote, opossum, skunk).
+
+Datasets considered and rejected: Snapshot Kruger (only 3 species >= 100 sequences: impala, elephant, zebra);
+non-camera-trap LILA sets (re-ID, aerial, fish) do not fit the task.
+
+## 6. Team split
+
+- **Task 1 (persons 1, 2): fine-tune DoRA -> model C.** Also extract frames for Task 2. Record every run's settings.
+  Suggested internal split ("Option 1"):
+  - A (data + tooling): download/filter clips, split at scene cuts, extract frames for Task 2,
+    shared `extract_features()`, k-NN sanity check per checkpoint (on validation split only), attention-map figures.
+  - B (training): environment, adapt dataloader + load checkpoint, tune settings, train, export weights.
+    B is the only one who edits the training code. Only B's part is actual fine-tuning; A can run a second
+    configuration later with B's code.
+- **Task 2 (person 3): fine-tune DINO on the same frames -> A'.** If frames without animals are removed, record how many.
+  Try a similar number of configurations as Task 1 (fairness).
+- **Task 3 (person 4): one-shot / few-shot classifier** (prototype + cosine), day/night and near/far tagging, t-SNE.
+  Must accept any backbone; start now with A and B. If Task 1-A owns `extract_features()`, Task 3 uses it.
+- **Task 4 (person 5): evaluation.** Build the test set (scripted split + sampling, locked by seed), run all models,
+  results tables, error analysis.
+- Agree on the `predict` / feature format on day 1. One Git repo; branches per task; no large data or checkpoints
+  in Git (shared drive); the locked test-set file list does go in Git.
+
+## 7. Existing notebooks (uploaded by the user)
+
+- `cct20_explore.ipynb` (+ runs `(1)`, `(2)`, `(3)`): metadata exploration; per-class counts, sequences,
+  cameras, day/night; run (3) is Snapshot Kruger.
+- `cct_build_testset.ipynb`: draft script for the full-set test set (camera split per species, 1 frame per
+  sequence, 300 queries, 30 reference candidates, leakage asserts, image download). Not yet run; its species
+  list has 9 classes and needs dog and cat added.
+
+## 8. Proposal deck: still needs updating
+
+Old deck: `Capstone_Proposal_OneShot_Plant_Recognition_1.pptx.pdf` (plant version).
+- Change orchard plants -> wildlife; data -> MammalNet + Caltech Camera Traps.
+- Slide 07: compare A, B, A', C; label B as the main baseline.
+- Slide 05: separate video fine-tuning from registration (registration uses 1 image per species);
+  rename the "Trained model" box to "Prototype library". Page number 05 appears twice.
+- Domain shift: drop "growth stage"; use camera/background, day/night (IR), distance.
+- Test set: from ~50-100 images total to 300 per class x 11.
+
+## 9. Reference: DoRA paper facts
+
+"Is ImageNet worth 1 video?" https://arxiv.org/pdf/2310.08584 · code https://github.com/shashankvkt/DoRA_ICLR24
+- Built on DINO (teacher = EMA of student). Finds objects with [CLS] attention of k heads (best k=3),
+  Sinkhorn-Knopp to separate them, tracks them across frames, masks the student's view.
+- Clips: T=8 frames sampled 1 per second; 2 global + 6 local crops; 100 epochs default (some 300).
+- WT_Venice, ViT-S/16: linear probe 45.4 vs DINO 33.8; k-NN 33.8 vs 29.9.
+- Cuts break tracking. ImageNet experiments used 8 A100s; video-pretraining GPU count not stated.
+
+## 10. Limitations to report
+
+No non-animal-video control (D); 11 classes (fewer than miniImageNet's 20); only 3 species unseen in video;
+day/night labels approximate; MammalNet genus-level labels approximate the camera-trap species.
+
+---
+
+## 11. Verified findings, 6 Dec 2026 (read this before doing anything)
+
+Everything below was checked against the real files/code, not inferred.
+Dataset figures in sections 4 and 5 were **reproduced exactly** by
+`scripts/build_mammalnet_manifest.py` and `scripts/_cct_counts.py`.
+
+### 11.1 BLOCKER: all released DoRA weights are gone, so model B is unobtainable
+
+The DoRA README lists four ViT-S/16 backbones on Google Drive:
+
+| Epochs | Model | Dataset | Drive id | Status 6 Dec 2026 |
+|---|---|---|---|---|
+| 100 | DINO | WT-Venice | `15YuTs6ulBa3yDuZdkF3azksRAdbOYahh` | **404** |
+| 100 | DoRA | WT-Venice | `1lkgfwyWWpzG0jKbn8h3zNhZJYxJOjqnN` | **404** |
+| 300 | DoRA | WT-Venice | `1wo90aVHcIBVvkkI3hDDf--Hz7aCNCqg2` | **404** |
+| 100 | DoRA | WT-all    | `1SaULsFamQxYpkXHKk1V4IkOeCun-phhX` | **404** |
+
+Both `/uc?export=download` and `/file/d/<id>/view` return 404 -- the files are
+removed, not rate-limited. There is no HuggingFace mirror (`shawshankvkt` has no
+models; the `Walking_Tours` dataset repo holds only the video download script).
+The repo has had no commit since 17 May 2024 and no issue has an author reply.
+
+Reproducing B ourselves is also closed off:
+- DoRA issue #4: the released Venice video is **broken** (blank frames after
+  1h50m of a 3h40m file), and the author has not responded.
+- DoRA issue #3 (comments): another user measured **2-3 days per epoch** on
+  Venice. The default is 100 epochs.
+- DoRA issue #5 and #4: **nobody in the tracker has reproduced the paper's
+  numbers**; asked directly, the reporter said "Unfortunately not".
+
+**Consequence:** the planned "C vs B = effect of fine-tuning" axis cannot be run.
+
+### 11.2 Recommended fix: a common-initialisation design (decision needed)
+
+Initialise every trained model from **DINO ImageNet ViT-S/16**, which downloads
+fine (87 MB, loads with 0 missing tensors):
+
+| ID | Model | Init | Fine-tuned on | Role |
+|----|-------|------|---------------|------|
+| **A** | DINO ImageNet, frozen | -- | nothing | no-fine-tuning control |
+| **A'** | DINO | A | MammalNet **frames** | image method, our data |
+| **C** | DoRA | A | MammalNet **clips** | video method, our data (our method) |
+
+- **C vs A** answers the research question: does video self-supervised
+  fine-tuning on wildlife video help one-shot recognition?
+- **C vs A'** isolates the DoRA claim: video method vs image method on
+  *identical* data from an *identical* init.
+
+This is arguably **cleaner than the original**: old B confounded method with
+pretraining corpus (Venice street video), whereas A -> {A', C} is a clean
+one-factor comparison. What is lost is the "does our fine-tuning improve the
+published DoRA checkpoint" framing; that becomes a stated limitation.
+
+### 11.3 DoRA code facts (read from source, not the paper)
+
+- Training script is `main.py`; dataloader is `WTDataloader.py`; no `requirements.txt`.
+- `WT_dataset_1vid(video_path, ...)` takes **one video file**, decoded with
+  decord. No clip list, no directory scan. -> `cvdora/clip_dataset.py`.
+- **`step_between_clips` is in FRAMES.** A window spans `frame_per_clip * step`
+  frames. Use **step 30** (= 240 frames = 8 s at 30 fps = the paper's 1 fps).
+  The README's `step 60` spans 16 s at 30 fps, longer than most of our clips,
+  which is why the >= 10 s filter only works at step 30.
+- Upstream `__len__` is ~one sample per frame, so an "epoch" over 8 h of video is
+  ~860k samples. `--windows_per_clip` makes epoch = `n_clips * windows_per_clip`.
+- Resume is automatic from `<output_dir>/checkpoint.pth` and restores
+  student/teacher/optimizer/fp16_scaler/dino_loss/epoch. Saves every epoch.
+- **No `--pretrained_weights`.** Added by `scripts/patch_dora.py`, loading into
+  both raw ViTs before the MultiCropWrapper/DDP wrap (releases are backbone-only,
+  so the DINO heads start fresh).
+- Defaults to `--arch vit_base`: **must pass `--arch vit_small`**.
+- Only **1** global crop is used (`global_crop=1`), despite the paper's "2 global
+  + 6 local"; local crops are **112 px**, not DINO's 96. Crop sizes are
+  hard-coded, so `--global_crops_scale` is ignored.
+- `utils.init_distributed_mode` runs single-GPU if RANK/WORLD_SIZE are unset, but
+  requires CUDA and NCCL -> Linux/WSL/Colab, not native Windows.
+- DoRA's and DINO's `vision_transformer.py` declare **identical parameter
+  modules**, so checkpoints are interchangeable and `cvdora/features.py` (which
+  vendors DINO's file) can load model C's weights directly. Verified by diff.
+
+### 11.4 Compute reality
+
+Local GPU is an **RTX 3050 Laptop, 4 GB** -- far below DoRA's 8x V100-32GB /
+A100-80GB at batch 6-16. Fine-tuning must run on the cloud GPU (Colab Pro).
+Budget a SHORT schedule: ~380 clips x 4 windows = ~1,500 samples/epoch, so at
+batch 16 that is ~95 steps/epoch -- about 30 epochs is affordable, not 100.
+
+### 11.5 First baseline result (real, from the locked test set)
+
+Model A, 3,300 queries, 326 daytime reference candidates, 200 random draws:
+
+| k | top-1 | seen | relative | unseen | day | night |
+|---|---|---|---|---|---|---|
+| 1 | **19.1 +/- 3.1** | 18.5 | 9.1 | 27.1 | 20.3 | 18.2 |
+| 5 | **24.4 +/- 2.6** | 23.5 | 7.9 | 37.2 | 26.4 | 22.8 |
+
+Chance is 9.1%. Per-class std is very large (coyote +/- 19.4), which is why the
+headline number must be a mean over many reference draws, not one hand-picked
+reference. For model A the seen/unseen split reflects class difficulty only --
+A has seen no video; it is the baseline those groups are compared against.
+
+### 11.6 Test set as built
+
+`outputs/testset/` (committed): 3,300 queries (300 x 11), 326 daytime reference
+candidates, 1,628 validation. Seed 20261206. Camera split per species is
+validation 15%, then reference 33% / query 67% of the rest. Asserted: cameras
+disjoint across the three splits, sequences disjoint, exactly one image per
+sequence, no duplicate image. Night% per class differs slightly from section 5
+because the query split only draws from query cameras.
+
+### 11.7 Scene cuts (resolved)
+
+`scripts/detect_cuts.py` (HSV histogram correlation, 2 fps sampling, threshold
+0.5) over all 429 clips:
+
+- 269/429 clips (63%) have no detected cut; median 0 cuts/min, mean 1.85, max 51.3.
+- **236 of 1713 DoRA windows (14%) contain a cut.**
+- Dropping whole clips above 2 cuts/min costs 20% of the data and still leaves 5%
+  contaminated. Dropping only the straddling **windows** costs 14% and leaves 0%,
+  so that is what `MammalNetClipDataset(cuts_csv=...)` does.
+
+Recommended fine-tuning config:
+
+| setting | value |
+|---|---|
+| clips | 429 (9.37 h, 0.99-1.29 h per species) |
+| `--frame_per_clip` | 8 |
+| `--step_between_clips` | 30 (= 1 fps at 30 fps) |
+| `--windows_per_clip` | 4 (1477 clean windows) or 8 (~2950) |
+| cut filter | `outputs/scene_cuts_all.csv` |
+| steps/epoch @ batch 16 | 92 (w=4) or ~184 (w=8) |
+
+### 11.8 Bugs found and fixed while building (do not reintroduce)
+
+- `MammalNetClipDataset` skipped files starting with `_`, intended for sidecar
+  files, but **YouTube ids can start with `_`**: it silently dropped 5 of 429
+  clips. Now filtered by extension only.
+- `scripts/run_eval.py` defaulted to `num_workers=0`; full-size camera-trap JPEG
+  decoding then pinned one core and left the GPU at **0% utilisation**. Now
+  defaults to `min(8, cpu_count)`.
+- `scripts/patch_dora.py` must read and write with `newline=""`, or it rewrites
+  LF as CRLF and `diff` reports every line as changed, making the patch unreviewable.
+- Python's `__pycache__` can serve a stale module within ~2 s of an edit on
+  Windows; a filter that "does nothing" immediately after editing may be stale.
+
+### 11.9 Task 1 role A: completed 6 Dec 2026
+
+Role A in section 6 is "data + tooling". State of its six items:
+
+| Item | State |
+|---|---|
+| download / filter clips | done: 429 clips, 9.37 h |
+| split at scene cuts | done: window-level filter, section 11.7 |
+| extract frames for Task 2 | **done: 23,134 frames, 419 clips, 0 failures** |
+| shared `extract_features()` | done, but person 4's `src/extract.py` is the one in use (section 12) |
+| k-NN sanity check per checkpoint | **done: `scripts/knn_sanity.py`** |
+| attention-map figures | **done: `scripts/attention_maps.py`** |
+
+**`windows_per_clip` is 8, not the 4 in section 11.7's table.** Measured both:
+
+| | clips | windows | unique frames | steps/epoch @ 16 |
+|---|---|---|---|---|
+| w=4 | 416 | 1,477 | 11,696 (99% unique) | 92 |
+| **w=8** | **419** | **2,993** | **23,134** (97% unique) | **187** |
+
+Training cost is steps, not epochs, so 15 epochs at w=8 costs the same as 30 at
+w=4 and sees twice the distinct frames. Window starts are a deterministic
+`np.linspace(0, last_start, w)`, **not** random, so the w=4 and w=8 frame sets
+are different -- only the first and last window coincide. Changing w means
+re-extracting the frames for Task 2, or C and A' no longer match.
+
+Frames: `data/frames/<species>/<clip_id>_f<frame>.jpg`, ~2 GB, plus
+`_frames_manifest.csv`. Per species: raccoon 3638, dog 3458, bobcat 3349,
+deer 3028, rabbit 2932, fox 2640, squirrel 2186, cat 1903.
+
+**k-NN sanity check.** Model A scores **macro 33.6% at k=10, 35.1% at k=20**
+(11 classes, chance 9.1%, 715 bank / 564 query images, camera-disjoint).
+Use the macro number to rank checkpoints. Two traps, both hit while building it:
+
+- *Splitting cameras in half does not split images in half.* Cameras contribute
+  wildly unequal counts, so the obvious split gave cat 150 bank / 0 query and
+  deer 149/1 -- two classes untested -- while coyote got 22 bank / 128 query and
+  scored 0.8%. The resulting "13.0%" measured the split, not the features.
+  Cameras are now assigned largest-first to whichever side holds fewer images.
+- *Micro accuracy is dominated by the biggest query class.* Macro (mean of
+  per-class accuracy) is the headline, and the bank is cut to an equal number of
+  images per class so no class dominates the neighbour pool.
+
+**Attention maps.** `outputs/figures/attention_A.png`. Already worth a figure in
+the report: on deer, dog and fox the [CLS] attention sits on the animal, but on
+coyote it sits on the background posts and fence -- person 4's REPORT.md
+finding 1 ("the features describe the camera more than the animal") made
+visible. Re-run with `--models A... C...` once C exists for the before/after.
+
+Still blocked on the training run: nothing else in role A.
+
+---
+
+## 12. The team repo (added 6 Dec 2026)
+
+`https://github.com/One-Shot-Video-Computer-Vision/few-short-claasifier.git`
+
+`main` already holds **person 4's finished Task 3 work**, which this project
+should build on rather than duplicate:
+
+- `src/` -- `protonet.py`, `classify.py`, `extract.py`, `run_experiments.py`,
+  `tsne.py`, `neighbours.py`, `check_night.py`, `build_lists.py`, `cct.py`
+- `runs/main/` -- image lists, fixed episodes, results, t-SNE figures
+- `REPORT.md` -- 265 lines, E1-E5 results for 4 extractors
+
+Task 1 work goes on branch `task1-dora-finetune`, which only adds files
+(`cvdora/`, `scripts/`, `outputs/`, `README_task1.md`) and leaves `src/`,
+`runs/`, `README.md` and `REPORT.md` untouched.
+
+**What this changes for Task 1:**
+
+- **The deliverable is a checkpoint file, not code.** Person 4's
+  `src/extract.py --ext C --ckpt <file>` already handles DoRA's save format:
+  it tries `teacher`/`student`, strips `module.`/`backbone.`, drops `head.*`,
+  and errors if a ViT weight is missing. Verified compatible.
+- **Person 4's test set and transform are canonical**, not the ones in
+  `scripts/build_testset.py`. `src/` uses plain `Resize((224,224))` and the CCT
+  recommended location split; `cvdora/features.py` uses DINO's
+  `Resize(256)+CenterCrop(224)` and its own camera split. They agree on model A
+  within noise (20.5 +/- 4.0 vs 19.1 +/- 3.1, different test sets), which is a
+  useful cross-check -- but the project must report one, and `src/` is the one
+  wired into `run_experiments.py`. Treat `cvdora/oneshot.py`,
+  `scripts/build_testset.py` and `scripts/run_eval.py` as that cross-check.
+- **Person 4 already did two things better.** `src/check_night.py` detects
+  infrared (R=G=B) rather than trusting the timestamp -- it found that 35% of
+  daytime-timestamped images are actually night IR shots, and that some cameras
+  store 12:38 AM as hour 12. Near/far uses the separate LILA bbox file. Use
+  both; the `night_by_time` column in `outputs/testset/` is the rough version.
+- **Naming.** `README.md`'s extractor table calls the fine-tuned DINO model
+  **D**; this file calls it **A'**. Same model. Their `B`/`B300` are the dead
+  checkpoints of section 11.1.
+- **Person 4 is blocked on an impossible step.** `README.md` section A, "Add
+  pretrained DoRA (B): do this next", says to download the checkpoint in a
+  browser because "Google Drive blocks scripted downloads". Those are the same
+  two links that 404 (section 11.1). A browser gets 404 too. They need telling.
