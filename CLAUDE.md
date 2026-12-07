@@ -845,6 +845,59 @@ Next experiments, in order of value:
    If C then beats A, the result becomes "video helps when the fine-tuning is
    gentle enough"; if it does not, the domain-gap reading is confirmed.
 
+### Why it got worse: measured, not guessed (7 Dec 2026)
+
+`log.txt` and `scripts/feature_health.py` together explain the U-curve. The
+three signals line up on the same event:
+
+| epoch | eff. rank | % of A | mean cos | train_loss | k-NN k=10 |
+|---|---|---|---|---|---|
+| **A** | **28.9** | -- | **0.344** | -- | **33.6%** |
+| C@0 | 26.8 | 93% | 0.386 | 11.78 | 32.1% |
+| C@3 | 13.4 | 46% | 0.566 | 10.86 | 27.8% |
+| **C@6** | **11.4** | **39%** | **0.590** | 3.73 | **19.1%** |
+| C@9 | 11.7 | 40% | 0.585 | 1.68 | 20.3% |
+| C@12 | 12.6 | 43% | 0.548 | 1.44 | 24.9% |
+| C@15 | 12.7 | 44% | 0.529 | 1.44 | 26.5% |
+| C@last | 12.7 | 44% | 0.525 | 1.39 | 26.1% |
+
+**The run solved its pretext task and the solution does not transfer.**
+`train_loss` fell 11.78 -> 1.39, an 88% drop against ln(65536) = 11.09 for a
+uniform prediction, so optimisation worked perfectly. Meanwhile the
+representation lost 61% of its usable dimensions and images became far more
+alike. This is partial collapse, not full collapse: full collapse would read
+rank ~1, cos ~1 and k-NN at chance, and C sits at 12.7, 0.53 and 26%.
+
+**The compression happens between epoch 0 and 3**, where rank halves (26.8 ->
+13.4) -- the same window in which `--freeze_last_layer 1` stops protecting the
+head, the loss starts to fall and the k-NN starts to drop.
+
+**The recovery is not the dimensions coming back.** From epoch 6 to 15 the rank
+barely moves (11.4 -> 12.7) while k-NN gains 7.4 pp (19.1% -> 26.5%); what
+changes is `mean cos`, 0.590 -> 0.529. The surviving subspace gets reorganised,
+it does not grow back.
+
+**And that reframes the problem.** Eleven classes are linearly separable in ten
+dimensions, so 12.7 is not too few in any information-theoretic sense. The
+features did not become too small; the directions that survived encode the
+wrong thing. The likely shortcut is clip identity -- DoRA's three masked global
+views all come from the **same clip**, so background, lighting, camera and
+compression are shared, and "which clip is this" satisfies the objective
+completely without ever representing the animal. With 2,402 windows against
+DINO's design target of 1.28M ImageNet images, that shortcut is cheap to find.
+
+This is the sharpest testable prediction the project has, and A' tests it: DINO
+on Art's frames has no frame dimension and draws its two global crops from a
+single image, so if the shortcut is clip identity, A' should degrade less. If
+A' collapses the same way, the cause is the dataset's size and redundancy
+rather than anything about video.
+
+Reproduce with `scripts/feature_health.py --feature-dir <cache>`; it needs no
+GPU and no checkpoint, reading the features `knn_sanity.py` already wrote. Keep
+that cache on Drive (`--feature-dir /content/drive/MyDrive/cv/features`), since
+`/content` is wiped whenever the Colab session drops and re-extracting is 15
+minutes.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
