@@ -708,10 +708,35 @@ checkpoint against model A on the validation cameras. **No checkpoint beats A.**
 | C@9 | 20.3% | 23.2% | -13.3 |
 | C@12 | 24.9% | 25.2% | -8.7 |
 | C@15 | 26.5% | 26.4% | -7.1 |
+| C@18 | 26.1% | 27.5% | -7.5 |
+| C@last (epoch 19) | 26.1% | 27.5% | -7.5 |
 
-Chance is 9.1%, so every checkpoint still carries real signal; the fine-tuning
-simply moved the features away from what this task needs, and the curve is a U:
-down to epoch 6, then a partial recovery.
+Chance is 9.1%, so every checkpoint still carries real signal: even the worst,
+C@6, is at 16.8% micro = 95 of 564 right against 51 +/- 6.8 expected by chance,
+z = 6.4. The 95% one-sided threshold for beating chance here is 11.1% micro, so
+the features are not noise -- the fine-tuning moved them away from what this
+task needs. The curve is a U: down to epoch 6, then a partial recovery.
+
+**The recovery plateaus at ~26% and does not close the gap.** C@15, C@18 and
+C@last sit within 0.4 pp of each other, because the cosine schedule has brought
+lr to `min_lr` 1e-6 by then and the weights have stopped moving. So "train for
+longer" is not the fix, and this is the measurement that rules it out.
+(C@18 and C@last score identically because they are one epoch apart at the tail
+of the cosine; `epochs=20` runs epochs 0-19 and 19 % 3 != 0, so there is no
+`checkpoint0019.pth` and `checkpoint.pth` holds epoch 19.)
+
+**Raising k does not rescue C either.** Measured on A's cached features:
+
+| k | 1 | 5 | 10 | 20 | **50** | 100 | 200 | 400 |
+|---|---|---|---|---|---|---|---|---|
+| A macro | 29.9% | 31.8% | 33.6% | 35.1% | **36.8%** | 36.3% | 35.1% | 35.6% |
+
+It peaks at k=50, +3.2 pp over k=10, then flattens and declines: the
+`exp(sim/0.07)` weighting gives a distant neighbour almost no weight, and the
+bank holds only 65 images per class. That gain applies to every model, so the
+ranking is unchanged and A still wins at every k. Note also that k is a property
+of this proxy and not of the project's metric -- one-shot with one reference per
+species has no k at all.
 
 **This is not a bug.** A reproduces 33.6% / 35.1% exactly as recorded in
 section 11.9, every checkpoint loaded with `ignored=0 tensors`, each produced
