@@ -13,7 +13,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from common import CLASSES, EXTRACTORS, available_extractors, l2n, load_feats, load_index, run_dir
+from common import CLASSES, available_extractors, l2n, load_feats, load_index, run_dir
 from protonet import build_prototypes, predict, save_bank
 
 KS = [1, 5, 10]
@@ -151,7 +151,7 @@ def fmt(r):
 
 
 def print_tables(s):
-    order = [e for e in EXTRACTORS if e in set(s.extractor)]
+    order = list(dict.fromkeys(s.extractor))
     e12 = s[s.experiment.isin(["E1", "E2"])]
     for norm in ("L2N", "CL2N"):
         t = e12[e12.norm == norm].assign(v=lambda d: d.apply(fmt, axis=1))

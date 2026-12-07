@@ -10,6 +10,8 @@ similarity with every prototype -> the most similar prototype is the answer.
     python src/classify.py --images test.csv --ext B --ckpt checkpoints/dora_venice_100ep.pth --k 5
     # a folder of images (a subfolder named after a species gives the true label)
     python src/classify.py --images my_photos/ --ext A
+    # cut every image to its animal first (needs a CCT box; much more accurate)
+    python src/classify.py --images test.csv --ext A --crop
 
 --images
     A CSV with `file_name` (a CCT file name; missing images are downloaded into data/images/)
@@ -19,11 +21,15 @@ Reference images (prototypes)
     Default: the episode-0 draw for --k from runs/main/episodes.json. These are the same
     reference images behind results/predictions_test.csv, so every model gets the same references.
     --support CSV: use every row of that CSV (file_name or path, plus label) instead.
-    --bank: reuse a prototype bank saved by an earlier run with the same extractor.
+    --bank: reuse a prototype bank saved by an earlier run with the same extractor (and --crop setting).
+--crop
+    Cut each image (reference and new) to its animal before extracting features: the largest
+    CCT box plus a 15% margin. Images without a CCT box (e.g. not from CCT) stay whole; the
+    `cropped` column says which. For new photos the box would have to come from a detector.
 Output CSV, one row per image (default runs/main/results/classify_<ext>_k<k>.csv):
     path, file_name, label, pred, correct, top1-5, score1-5,
     chroma, ir (no colour, i.e. infrared), night (ir or a night-time hour),
-    hour, box_frac, near (largest CCT box >= the class median; empty when unknown)
+    hour, box_frac, near (largest CCT box >= the class median; empty when unknown), cropped
 The prototype bank is saved next to the output as <name>_bank.npz.
 """
 import argparse
@@ -35,7 +41,7 @@ import numpy as np
 import pandas as pd
 
 from check_night import IR_THRESHOLD, chroma
-from common import CLASSES, EXTRACTORS, IMAGES, META, load_index, run_dir
+from common import CLASSES, CROP, EXTRACTORS, IMAGES, META, ext_name, load_index, run_dir
 from download import fetch
 from extract import extract_paths, load_extractor
 from protonet import build_prototypes, load_bank, predict, save_bank
@@ -122,6 +128,14 @@ def tag(df):
     return df
 
 
+def crop_boxes(df):
+    """Largest CCT box per image, NaN where the image has none."""
+    if not (META / "caltech_images_20210113.json").exists():
+        raise SystemExit("--crop needs the CCT metadata in data/meta/ (see README, Setup)")
+    from cct import boxes_for
+    return boxes_for(df.file_name)
+
+
 def breakdown(df, col, names):
     parts = []
     for value, name in names.items():
@@ -139,6 +153,7 @@ def main():
     ap.add_argument("--k", type=int, default=1, choices=[1, 5, 10], help="reference images per class")
     ap.add_argument("--support", help="CSV of your own reference images (file_name or path, label)")
     ap.add_argument("--bank", help="reuse a saved prototype bank instead of reference images")
+    ap.add_argument("--crop", action="store_true", help="cut each image to its animal (CCT box) first")
     ap.add_argument("--out", help="output CSV")
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--workers", type=int, default=4)
@@ -146,6 +161,7 @@ def main():
 
     images = read_images(args.images)
     model, device = load_extractor(args.ext, args.ckpt)
+    ext = args.ext + (CROP if args.crop else "")
 
     if args.bank:
         protos, classes, center = load_bank(args.bank)
@@ -153,15 +169,21 @@ def main():
     else:
         ref = reference_images(args)
         classes = [c for c in CLASSES if c in set(ref.label)] + sorted(set(ref.label) - set(CLASSES))
-        ref_feats = extract_paths(ref.path, model, device, args.batch, args.workers, desc="reference images")
+        ref_boxes = crop_boxes(ref) if args.crop else None
+        if ref_boxes is not None and np.isnan(ref_boxes).any():
+            print(f"{np.isnan(ref_boxes).any(1).sum()} reference images have no CCT box and stay whole")
+        ref_feats = extract_paths(ref.path, model, device, args.batch, args.workers, desc="reference images",
+                                  boxes=ref_boxes)
         protos, center = build_prototypes(ref_feats, ref.label, classes), None
         source = f"{len(ref)} reference images"
 
-    feats = extract_paths(images.path, model, device, args.batch, args.workers, desc="images")
+    boxes = crop_boxes(images) if args.crop else None
+    feats = extract_paths(images.path, model, device, args.batch, args.workers, desc="images", boxes=boxes)
     topk = min(5, len(classes))
     names, scores = predict(feats, protos, classes, topk=topk, center=center)
 
     df = tag(images.copy())
+    df["cropped"] = False if boxes is None else ~np.isnan(boxes).any(1)
     df["pred"] = names[:, 0]
     df["correct"] = pd.Series(pd.NA, index=df.index, dtype="boolean")
     labelled = df.label != ""
@@ -170,16 +192,20 @@ def main():
         df[f"top{j + 1}"] = names[:, j]
         df[f"score{j + 1}"] = scores[:, j].round(4)
     cols = ["path", "file_name", "label", "pred", "correct"] + [f"top{j + 1}" for j in range(topk)] \
-        + [f"score{j + 1}" for j in range(topk)] + ["chroma", "ir", "night", "hour", "box_frac", "near"]
+        + [f"score{j + 1}" for j in range(topk)] + ["chroma", "ir", "night", "hour", "box_frac", "near", "cropped"]
 
-    name = f"classify_{args.ext}_" + ("custom" if args.support or args.bank else f"k{args.k}")
+    name = f"classify_{ext}_" + ("custom" if args.support or args.bank else f"k{args.k}")
     out = Path(args.out) if args.out else run_dir("main") / "results" / f"{name}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
     df[cols].to_csv(out, index=False)
     if not args.bank:
         save_bank(out.with_name(out.stem + "_bank.npz"), protos, classes)
 
-    print(f"\n{args.ext} ({EXTRACTORS[args.ext]}): {len(classes)} prototypes from {source}")
+    print(f"\n{ext} ({ext_name(ext)}): {len(classes)} prototypes from {source}")
+    if args.crop:
+        print(f"{df.cropped.sum()} of {len(df)} images cut to their animal box, the rest kept whole")
+        if not df.cropped.all():
+            print("  whole images are compared with prototypes built from crops; expect them to score lower")
     if labelled.any():
         acc = df.correct[labelled].astype(bool).mean()
         print(f"{len(df)} images, accuracy {100 * acc:.1f}% on {labelled.sum()} labelled")

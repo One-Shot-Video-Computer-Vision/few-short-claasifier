@@ -18,12 +18,17 @@ Job description: see [REPORT.md](REPORT.md#job-description).
 | Day/night (กลางวัน/คืน) and near/far (ใกล้/ไกล) labels on test images | ✅ Done | `ir`, `night`, `near` columns |
 | t-SNE coloured by species | ✅ Done | `src/tsne.py` |
 | Extra: 2 × 2 day/night and near/far experiments | ✅ Done | `src/run_experiments.py` (E3, E4) |
+| Extra: animal crop and 5 reference models (E6) | ✅ Done | `src/extract.py --crop`, `src/classify.py --crop` |
 
-Run so far with HOG (H), ResNet-50 supervised (R1), DINO ResNet-50 (R2) and DINO ViT-S/16 (A).
-Waiting on checkpoints: pretrained DoRA (B, manual download), fine-tuned DoRA (C, persons 1–2) and
-fine-tuned DINO (D, person 3).
+Run so far with HOG (H), ResNet-50 supervised (R1), DINO ResNet-50 (R2) and DINO ViT-S/16 (A), plus
+five reference models trained on bigger or biology data (V2S, V2B, CLIP, BIO, BIO2). Every model is
+also run on the animal crop (`<ID>_crop`). Waiting on checkpoints: pretrained DoRA (B, manual
+download), fine-tuned DoRA (C, persons 1–2) and fine-tuned DINO (D, person 3).
 
-Best so far: DINO ViT-S/16 at 20.5% one-shot and 38.1% ten-shot accuracy over 11 classes (chance 9%).
+Best so far (11 classes, chance 9%):
+- **Main models:** DINO ViT-S/16 (A) on the animal crop, 33.0% one-shot and 56.0% ten-shot (whole image: 20.5% and 38.1%).
+- **Reference models:** DINOv2 ViT-B/14 on the crop, 51.3% one-shot and 71.7% ten-shot. BioCLIP 2 on the crop scores 62.0% and 81.9%,
+  but its training data may overlap with CCT.
 See [REPORT.md](REPORT.md) for every table and the findings.
 
 ## How to continue
@@ -38,9 +43,10 @@ Every command below runs from the project folder with `PY=.venv/bin/python`.
    - 100 epochs: https://drive.google.com/file/d/1lkgfwyWWpzG0jKbn8h3zNhZJYxJOjqnN/view
    - 300 epochs: https://drive.google.com/file/d/1wo90aVHcIBVvkkI3hDDf--Hz7aCNCqg2/view
 3. Save it as `checkpoints/dora_venice_100ep.pth` (or `dora_venice_300ep.pth`).
-4. Run:
+4. Run (whole image and animal crop):
    ```bash
    $PY src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
+   $PY src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth --crop
    $PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
    ```
 5. Check the new `B` rows in `runs/main/results/summary.csv` and the new t-SNE panel, then add them to
@@ -49,8 +55,10 @@ Every command below runs from the project folder with `PY=.venv/bin/python`.
 ### B. When the fine-tuned checkpoints arrive (C, D)
 
 ```bash
-$PY src/extract.py --ext C --ckpt checkpoints/<persons 1-2 file>.pth
-$PY src/extract.py --ext D --ckpt checkpoints/<person 3 file>.pth
+for X in "" --crop; do
+  $PY src/extract.py --ext C --ckpt checkpoints/<persons 1-2 file>.pth $X
+  $PY src/extract.py --ext D --ckpt checkpoints/<person 3 file>.pth $X
+done
 $PY src/run_experiments.py && $PY src/tsne.py && $PY src/neighbours.py
 ```
 
@@ -67,7 +75,9 @@ every model first, or the old models drop out of `summary.csv`.
 ```bash
 # 1. Setup and metadata: see "Setup" below
 $PY src/download.py                                  # images in images.csv, ~1.2 GB
-for E in H R1 R2 A; do $PY src/extract.py --ext $E; done
+for E in H R1 R2 A V2S V2B CLIP BIO BIO2; do
+  $PY src/extract.py --ext $E && $PY src/extract.py --ext $E --crop
+done                                                 # about 40 min on an M-series Mac
 # 2. then B, C, D as in A and B above
 ```
 
@@ -79,6 +89,7 @@ Only "Setup" below is needed. Images download automatically.
 $PY src/classify.py --images my_test.csv --ext A                     # one-shot
 $PY src/classify.py --images my_test.csv --ext A --k 5               # few-shot
 $PY src/classify.py --images my_test.csv --ext C --ckpt checkpoints/<file>.pth
+$PY src/classify.py --images my_test.csv --ext A --crop              # cut to the animal first
 ```
 
 - `my_test.csv` needs a `file_name` column of CCT file names. A `label` column is optional and is
@@ -86,6 +97,7 @@ $PY src/classify.py --images my_test.csv --ext C --ckpt checkpoints/<file>.pth
 - Output: `runs/main/results/classify_<model>_k<k>.csv`, one row per image with the prediction, the
   top-5 scores and the day/night and near/far labels.
 - The script also prints accuracy split by day/night and near/far.
+- `--crop` uses the CCT box of each image. Images without a box (not from CCT) stay whole.
 
 ## Setup
 
@@ -125,6 +137,7 @@ $PY src/extract.py --ext R1
 $PY src/extract.py --ext R2
 $PY src/extract.py --ext A
 $PY src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
+$PY src/extract.py --ext A --crop   # same, on the animal box -> extractor "A_crop"
 $PY src/run_experiments.py    # 5. E1-E4 -> runs/main/results/
 $PY src/tsne.py               # 6. t-SNE figures -> runs/main/results/
 $PY src/neighbours.py         # 7. nearest-neighbour check: camera vs species
@@ -140,11 +153,12 @@ $PY src/classify.py --images test.csv --ext A                 # one-shot, DINO V
 $PY src/classify.py --images test.csv --ext A --k 5           # few-shot, 5 reference images per species
 $PY src/classify.py --images test.csv --ext C --ckpt <file>   # any checkpoint
 $PY src/classify.py --images my_photos/ --ext A               # a folder of images
+$PY src/classify.py --images test.csv --ext A --crop          # cut each image to its animal first
 ```
 
 - `--images`: a CSV with `file_name` (CCT; missing images are downloaded) or `path`, plus an optional `label`, or a folder.
 - Reference images default to the same draw for every model. Use `--support <csv>` for your own, or `--bank <npz>` to reuse saved prototypes.
-- Output: `runs/main/results/classify_<ID>_k<k>.csv`, with `pred`, `correct`, `top1`–`top5`, `score1`–`score5`, `ir`, `night`, `box_frac` and `near` per image, plus the prototype bank `..._bank.npz`.
+- Output: `runs/main/results/classify_<ID>_k<k>.csv`, with `pred`, `correct`, `top1`–`top5`, `score1`–`score5`, `ir`, `night`, `box_frac`, `near` and `cropped` per image, plus the prototype bank `..._bank.npz`.
 - It prints accuracy split by day/night and near/far.
 - `$PY src/classify.py --help` shows every option.
 
@@ -161,9 +175,19 @@ Add `--run smoke` with small sizes to test the whole chain quickly.
 | B / B300 | DoRA ViT-S/16, WT-Venice 100 / 300 epochs | DoRA repo (Google Drive, download by hand) |
 | C | DoRA fine-tuned on MammalNet | persons 1-2 |
 | D | DINO fine-tuned | person 3 |
+| V2S / V2B | DINOv2 ViT-S/14 / ViT-B/14, 142M curated web images | `torch.hub` facebookresearch/dinov2 |
+| CLIP | CLIP ViT-B/16, OpenAI image–text | `open_clip` |
+| BIO | BioCLIP ViT-B/16, TreeOfLife-10M (iNat21, BIOSCAN, EOL) | `open_clip` `hf-hub:imageomics/bioclip` |
+| BIO2 | BioCLIP 2 ViT-L/14, TreeOfLife-200M | `open_clip` `hf-hub:imageomics/bioclip-2` |
+| `<ID>_crop` | Any of the above on the animal box: largest CCT box + 15% margin per side | `extract.py --crop` |
+
+V2S–BIO2 are reference models (`REFERENCE` in `src/common.py`), outside the DoRA vs DINO
+comparison. BIO2's training data includes about 618K GBIF camera-trap images; overlap with CCT is
+not confirmed either way, so treat its numbers as an upper reference. Camera-trap classifiers trained
+on LILA data (e.g. SpeciesNet) were left out on purpose: LILA includes CCT itself.
 
 All torch extractors get the same input: plain resize to 224x224 (no centre crop) and ImageNet
-mean/std. Features are L2-normalized. R1 has seen labelled ImageNet examples of some of these
+mean/std (CLIP and BioCLIP use their own mean/std). Features are L2-normalized. R1 has seen labelled ImageNet examples of some of these
 species (coyote, grey fox, skunk), so treat it as a supervised reference, not a fair rival.
 
 Checkpoints for B-D are loaded with `teacher` weights when present, `module.`/`backbone.`
@@ -189,6 +213,7 @@ prefixes stripped and `head.*` dropped. Loading stops with an error if any ViT w
 | E3 | Day/night 2x2, k = 1, 5 | from day or night | 20 per class per cell from `e3_query` |
 | E4 | Near/far 2x2, k = 1, 5 | from near or far | 20 per class per cell from `e4_query` |
 | E5 | t-SNE | prototypes from all support images | `test_candidate` |
+| E6 | Every experiment above on the animal crop (`<ID>_crop` rows) | same | same |
 
 Each setting runs 100 random support draws (fixed seed) and reports mean ± std. E1/E2 are also
 reported with SimpleShot centering (CL2N). Classes without 20 query images and 5 support images

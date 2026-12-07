@@ -3,9 +3,13 @@
 Rows follow runs/<run>/images.csv, so row i is the same image for every extractor.
 Every torch extractor gets the same input: plain resize to 224x224 (no centre crop,
 which would cut animals at the edges of wide camera-trap frames) and ImageNet
-mean/std.
+mean/std, except CLIP-style models, which get their own mean/std.
+
+With --crop, each image is first cut to its animal (largest CCT box plus a 15% margin
+on each side) and the features are saved as extractor "<ID>_crop".
 
     python src/extract.py --ext A
+    python src/extract.py --ext A --crop
     python src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
 """
 import argparse
@@ -19,15 +23,36 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 from tqdm import tqdm
 
-from common import EXTRACTORS, IMAGES, feat_path, l2n, load_index
+from common import CROP, CROP_MARGIN, EXTRACTORS, IMAGES, ext_name, feat_path, l2n, load_index
 
 VIT_FROM_CHECKPOINT = {"B", "B300", "C", "D"}
+OPEN_CLIP = {  # ID: (architecture, pretrained tag or hf-hub name)
+    "CLIP": ("ViT-B-16-quickgelu", "openai"),
+    "BIO": ("hf-hub:imageomics/bioclip", None),
+    "BIO2": ("hf-hub:imageomics/bioclip-2", None),
+}
+IMAGENET_NORM = ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
 
-TORCH_TF = transforms.Compose([
-    transforms.Resize((224, 224)),
-    transforms.ToTensor(),
-    transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
-])
+
+def torch_tf(norm=IMAGENET_NORM):
+    return transforms.Compose([transforms.Resize((224, 224)), transforms.ToTensor(), transforms.Normalize(*norm)])
+
+
+
+class ClipImage(torch.nn.Module):
+    """The image tower of an open_clip model; outputs the projected image embedding."""
+
+    def __init__(self, arch, tag):
+        super().__init__()
+        import open_clip
+        clip, _, preprocess = open_clip.create_model_and_transforms(arch, pretrained=tag)
+        self.clip = clip
+        # Keep the plain 224x224 resize; take only the model's own mean/std.
+        norm = next(t for t in preprocess.transforms if isinstance(t, transforms.Normalize))
+        self.input_norm = (tuple(norm.mean), tuple(norm.std))
+
+    def forward(self, x):
+        return self.clip.encode_image(x)
 
 
 def hog_tf(im):
@@ -36,17 +61,30 @@ def hog_tf(im):
     return torch.from_numpy(f.astype(np.float32))
 
 
+def crop_to_box(im, box, margin=CROP_MARGIN):
+    """Cut out a box given as (x, y, w, h) image fractions, grown by `margin` on each side."""
+    x, y, w, h = box
+    W, H = im.size
+    return im.crop((max(0, (x - margin * w) * W), max(0, (y - margin * h) * H),
+                    min(W, (x + w + margin * w) * W), min(H, (y + h + margin * h) * H)))
+
+
 class Images(Dataset):
-    def __init__(self, paths, tf):
-        self.paths, self.tf = [str(p) for p in paths], tf
+    """Images by path; with `boxes`, each image is cut to its box (NaN box = whole image)."""
+
+    def __init__(self, paths, tf, boxes=None):
+        self.paths, self.tf, self.boxes = [str(p) for p in paths], tf, boxes
 
     def __len__(self):
         return len(self.paths)
 
     def __getitem__(self, i):
         im = Image.open(self.paths[i])
-        im.draft("RGB", (448, 448))  # decode the 2048px JPEG at reduced scale
-        return self.tf(im.convert("RGB"))
+        box = None if self.boxes is None or np.isnan(self.boxes[i]).any() else self.boxes[i]
+        # Decode the 2048px JPEG at reduced scale; crops keep more pixels since animals can be small.
+        im.draft("RGB", (448, 448) if box is None else (1024, 1024))
+        im = im.convert("RGB")
+        return self.tf(im if box is None else crop_to_box(im, box))
 
 
 def load_vit_checkpoint(model, path):
@@ -81,6 +119,11 @@ def build_model(ext, ckpt):
             raise SystemExit(f"--ckpt is required for {ext}")
         m = torch.hub.load(hub, "dino_vits16", pretrained=False, trust_repo=True)
         load_vit_checkpoint(m, ckpt)
+    elif ext in ("V2S", "V2B"):
+        name = {"V2S": "dinov2_vits14", "V2B": "dinov2_vitb14"}[ext]
+        m = torch.hub.load("facebookresearch/dinov2", name, trust_repo=True)
+    elif ext in OPEN_CLIP:
+        m = ClipImage(*OPEN_CLIP[ext])
     else:
         raise SystemExit(f"unknown extractor {ext}")
     return m.eval()
@@ -95,10 +138,11 @@ def load_extractor(ext, ckpt=None):
 
 
 @torch.inference_mode()
-def extract_paths(paths, model, device, batch=32, workers=4, desc="extract"):
-    """L2-normalized features for a list of image paths, in the same order."""
+def extract_paths(paths, model, device, batch=32, workers=4, desc="extract", boxes=None):
+    """L2-normalized features for a list of image paths, in the same order (cut to `boxes` if given)."""
     is_hog = model is None
-    loader = DataLoader(Images(paths, hog_tf if is_hog else TORCH_TF), batch_size=batch, num_workers=workers)
+    tf = hog_tf if is_hog else torch_tf(getattr(model, "input_norm", IMAGENET_NORM))
+    loader = DataLoader(Images(paths, tf, boxes), batch_size=batch, num_workers=workers)
     feats = []
     for x in tqdm(loader, desc=desc):
         feats.append(x.numpy() if is_hog else model(x.to(device)).float().cpu().numpy())
@@ -110,20 +154,27 @@ def main():
     ap.add_argument("--run", default="main")
     ap.add_argument("--ext", required=True, choices=list(EXTRACTORS))
     ap.add_argument("--ckpt", help="checkpoint path for B, B300, C, D")
+    ap.add_argument("--crop", action="store_true", help="cut each image to its animal box first")
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--workers", type=int, default=4)
     args = ap.parse_args()
 
     index = load_index(args.run)
+    ext = args.ext + (CROP if args.crop else "")
+    boxes = None
+    if args.crop:
+        from cct import boxes_for
+        boxes = boxes_for(index.file_name)
+        if np.isnan(boxes).any():
+            raise SystemExit(f"{np.isnan(boxes).any(1).sum()} images in images.csv have no CCT box")
     model, device = load_extractor(args.ext, args.ckpt)
     feats = extract_paths([IMAGES / f for f in index.file_name], model, device,
-                          args.batch, args.workers, desc=f"extract {args.ext}")
+                          args.batch, args.workers, desc=f"extract {ext}", boxes=boxes)
 
-    out = feat_path(args.run, args.ext)
+    out = feat_path(args.run, ext)
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, feats=feats, image_ids=index.image_id.to_numpy(dtype=str), ckpt=str(args.ckpt or ""))
-    print(f"{EXTRACTORS[args.ext]}: {feats.shape} -> {out}")
-
+    print(f"{ext_name(ext)}: {feats.shape} -> {out}")
 
 if __name__ == "__main__":
     main()

@@ -7,3 +7,4 @@ pandas
 pillow
 tqdm
 gdown
+open_clip_torch

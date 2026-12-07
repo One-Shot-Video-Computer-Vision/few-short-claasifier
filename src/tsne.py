@@ -13,7 +13,7 @@ import numpy as np
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 
-from common import CLASSES, EXTRACTORS, available_extractors, load_feats, load_index, run_dir
+from common import CLASSES, available_extractors, ext_name, load_feats, load_index, run_dir
 from protonet import build_prototypes
 
 COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b",
@@ -33,16 +33,17 @@ def main():
     ap.add_argument("--run", default="main")
     ap.add_argument("--perplexity", type=float, default=30)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--ext", nargs="+", help="extractor IDs to plot (default: all with features)")
     args = ap.parse_args()
 
     index = load_index(args.run)
-    exts = available_extractors(args.run)
+    exts = args.ext or available_extractors(args.run)
     test, sup = index.test_candidate.to_numpy(), index.support.to_numpy()
     labels, night = index.label.to_numpy(), index.night.to_numpy()
 
     emb = {e: embed(load_feats(args.run, e, index), test, sup, labels, args.seed, args.perplexity) for e in exts}
 
-    cols = min(3, len(exts))
+    cols = min(4, len(exts))  # with crops, each row holds two whole/crop pairs
     rows = int(np.ceil(len(exts) / cols))
     for mode in ("species", "daynight"):
         fig, axes = plt.subplots(rows, cols, figsize=(5 * cols, 4.6 * rows), squeeze=False)
@@ -58,7 +59,7 @@ def main():
                     ax.scatter(Y[m, 0], Y[m, 1], s=7, color=col, alpha=0.6, label=name)
             ax.scatter(P[:, 0], P[:, 1], marker="*", s=260, c=COLORS, edgecolors="black", linewidths=0.8,
                        label="prototype")
-            ax.set_title(f"{e}: {EXTRACTORS[e]}", fontsize=10)
+            ax.set_title(f"{e}: {ext_name(e)}", fontsize=10)
             ax.set_xticks([]), ax.set_yticks([])
         for ax in axes.flat[len(exts):]:
             ax.axis("off")

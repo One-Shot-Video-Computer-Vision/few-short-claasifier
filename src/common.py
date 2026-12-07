@@ -24,7 +24,19 @@ EXTRACTORS = {
     "B300": "DoRA ViT-S/16, WT-Venice 300ep",
     "C": "DoRA fine-tuned (persons 1-2)",
     "D": "DINO fine-tuned (person 3)",
+    # Reference models: bigger data or biology data, outside the DoRA vs DINO comparison.
+    "V2S": "DINOv2 ViT-S/14",
+    "V2B": "DINOv2 ViT-B/14",
+    "CLIP": "CLIP ViT-B/16, OpenAI",
+    "BIO": "BioCLIP ViT-B/16",
+    "BIO2": "BioCLIP 2 ViT-L/14",
 }
+REFERENCE = {"V2S", "V2B", "CLIP", "BIO", "BIO2"}
+
+# "<ID>_crop" is the same extractor run on the animal box (largest CCT box plus a margin)
+# instead of the whole image. It has its own feature file and shows up as its own row.
+CROP = "_crop"
+CROP_MARGIN = 0.15  # added on each side, as a fraction of the box width/height
 
 ROLES = ["support", "test_candidate", "e3_query", "e4_query"]
 
@@ -52,7 +64,13 @@ def load_feats(run, ext, index):
 
 
 def available_extractors(run):
-    return [e for e in EXTRACTORS if feat_path(run, e).exists()]
+    """Extractor IDs with features on disk; each crop variant right after its whole-image one."""
+    return [v for e in EXTRACTORS for v in (e, e + CROP) if feat_path(run, v).exists()]
+
+
+def ext_name(ext):
+    base = ext.removesuffix(CROP)
+    return EXTRACTORS[base] + (", animal crop" if ext != base else "")
 
 
 def l2n(x, axis=-1):
