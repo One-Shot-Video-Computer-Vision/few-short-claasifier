@@ -73,8 +73,10 @@ def main():
     print(f"{'model':10s}{'n':>7s}{'dim':>6s}{'eff.rank':>10s}"
           f"{'mean cos':>10s}{'dim std/mean':>14s}")
     print("-" * 57)
+    ordered = sorted(files, key=order)
+    base_name = os.path.basename(ordered[0])[:-len("_val.npz")]
     base = None
-    for path in sorted(files, key=order):
+    for path in ordered:
         name = os.path.basename(path)[:-len("_val.npz")]
         x = np.load(path, allow_pickle=True)["feats"].astype(np.float64)
         er = effective_rank(x)
@@ -83,8 +85,8 @@ def main():
         ratio = float(sd.std() / sd.mean()) if sd.mean() > 0 else float("nan")
         if base is None:
             base = er
-        rel = f"  ({er / base * 100:.0f}% of {os.path.basename(files[0])[:-8]})" \
-            if base and name != os.path.basename(files[0])[:-8] else ""
+        rel = (f"  {er / base * 100:3.0f}% of {base_name}"
+               if base and name != base_name else "")
         print(f"{name:10s}{len(x):7d}{x.shape[1]:6d}{er:10.1f}"
               f"{mc:10.3f}{ratio:14.2f}{rel}")
 
