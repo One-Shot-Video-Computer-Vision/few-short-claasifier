@@ -185,6 +185,32 @@ Old deck: `Capstone_Proposal_OneShot_Plant_Recognition_1.pptx.pdf` (plant versio
   Sinkhorn-Knopp to separate them, tracks them across frames, masks the student's view.
 - Clips: T=8 frames sampled 1 per second; 2 global + 6 local crops; 100 epochs default (some 300).
 - WT_Venice, ViT-S/16: linear probe 45.4 vs DINO 33.8; k-NN 33.8 vs 29.9.
+  (Re-read 7 Dec 2026 via ar5iv. The verbatim Table 2(a) gives DoRA LP **44.5**,
+  not 45.4; 45.4 comes from a second table. Both are ~+11 over DINO's 33.8.
+  Check the PDF before quoting a figure to the decimal.)
+- **DoRA beats DINO on every task, when both are trained on the same video**:
+  CorLoc 56.2 vs 51.2, ADE20k mIoU 35.4 vs 32.4, COCO mAP 39.5 vs 37.1, DAVIS
+  J&F 58.4 vs 54.6, GOT-10k mAO 41.4 vs 37.4. That comparison -- same data, two
+  methods -- is exactly our C vs A', which is why A' is not optional.
+- **But DoRA-on-video loses to DINO-on-ImageNet on much of the transfer suite**:
+  COCO 39.5 vs 39.9, GOT-10k 41.4 vs 46.4, Flowers 94.0 vs 98.3, iNat18 69.8 vs
+  71.5, CIFAR-10 98.5 vs 98.7. The title is a question -- "Is ImageNet worth 1
+  video?" -- and the claim is that one video comes *close* to ImageNet, not that
+  it beats it. **Our C < A is consistent with the paper's own numbers.**
+- **The paper never fine-tunes a pretrained backbone on video.** It pretrains on
+  video from scratch; the only "initialize" is for downstream ADE20k
+  fine-tuning. It cites TimeTuning as a method that "requires an already
+  image-pretrained backbone" -- as related work, not as an experiment it ran.
+  **So model C is doing something the paper does not do**, and its random
+  65,536-dim head sitting on a mature backbone is a mismatch the paper never
+  has, because there the head and backbone grow up together.
+- Pretraining settings: 100 epochs (300 in some tables), **global batch 128**
+  (16 x 8 GPUs), lr 5e-4 with min 1e-6. Ours is batch 8 for 20 epochs. (The
+  source read says LARS; the code's default is `--optimizer adamw`, section
+  11.3 -- unresolved, and LARS may belong to the linear-probe protocol.)
+- **No camera-trap, wildlife-species, one-shot or few-shot evaluation anywhere
+  in the paper.** The safari video is pretraining data, not a benchmark. Our
+  setting is untested territory for DoRA, which is a point for the report.
 - Cuts break tracking. ImageNet experiments used 8 A100s; video-pretraining GPU count not stated.
 
 ## 10. Limitations to report
