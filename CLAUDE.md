@@ -694,7 +694,43 @@ section 2 asks for the "same frames", and stopped: both sets come from the same
 data, and on the shortest clips Art's 8-per-video spread covers more of the
 clip than four overlapping windows do.
 
-### The result, measured 7 Dec 2026: fine-tuning made it WORSE
+### The result, measured 7 Dec 2026: THIS RUN made it worse
+
+**Read the limits of this claim before quoting it.** What was measured is that
+*this fine-tuning run, at these settings, on this data* produced features ~7 pp
+worse for this task than the ones it started from. It is NOT yet evidence that
+video hurts, or that DoRA loses to DINO. Four things differ between A and C at
+once, and the experiment separates none of them:
+
+| | changed | from | to |
+|---|---|---|---|
+| 1 | data | ImageNet stills | MammalNet YouTube clips |
+| 2 | method | no fine-tuning at all | DoRA's video objective |
+| 3 | head | none | a random 65,536-dim head learned from scratch |
+| 4 | budget | 800 epochs Meta tuned | 6,000 steps at one untuned setting |
+
+Saying "video made it worse" blames factor 2 while 1, 3 and 4 moved too, and
+factor 3 is the most suspicious of them: the releases are backbone-only, so the
+projection head starts random **whatever method is used**, DINO included. If
+that is the cause, A' will fall by a similar amount and video is exonerated.
+
+**A' is the experiment that licenses the stronger claim**, because it holds 1, 3
+and 4 fixed -- same frames from the same segments, same random head, same init,
+same 6,000 steps at batch 8 in fp16 -- and varies only the method. C vs A' is
+the effect of video; C vs A is not.
+
+Claims this run supports, and claims it does not:
+
+| claim | supported? |
+|---|---|
+| C ends 7 pp below its own starting point | yes, measured |
+| training longer does not fix it (plateau at epoch 15) | yes, measured |
+| it is not an artefact of the chosen k (swept 1-50) | yes, measured |
+| fine-tuning like this, on this data, did not help | yes |
+| **video does not help** | **no -- needs A'** |
+| **DoRA loses to DINO** | **no -- needs A'** |
+| the learning rate was too high | no -- needs the second run |
+
 
 The run finished all 20 epochs and `knn_sanity.py` ranked every saved
 checkpoint against model A on the validation cameras. **No checkpoint beats A.**
