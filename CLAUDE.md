@@ -500,8 +500,9 @@ it would not crash -- it would quietly spend two thirds of training in warmup.
 Set it to about 10% of `--epochs`; the notebook uses 2.
 
 **Two more patch edits were needed to make the code runnable at all**
-(`scripts/patch_dora.py` now makes five, still idempotent, still revertible,
-52 added lines in `main.py` across 4 hunks plus 1 line in `utils.py`):
+(`scripts/patch_dora.py` now makes **seven**, still idempotent, still
+revertible; the two added later are `torch.load(weights_only=False)`, without
+which no run could ever resume, and `--freeze_blocks`, below):
 
 - `main.py` imports `WT_dataset_1vid` unconditionally and `WTDataloader.py`
   imports `decord` at module scope, so `main.py` could not even start without
@@ -897,6 +898,45 @@ GPU and no checkpoint, reading the features `knn_sanity.py` already wrote. Keep
 that cache on Drive (`--feature-dir /content/drive/MyDrive/cv/features`), since
 `/content` is wiped whenever the Colab session drops and re-extracting is 15
 minutes.
+
+### Fixing the collapse: `--freeze_blocks`, added 7 Dec 2026
+
+The standard remedy for destroying a pretrained backbone on a small dataset is
+not to let most of it move. `scripts/patch_dora.py` now adds
+`--freeze_blocks N`, which switches `requires_grad` off for the student's patch
+embedding, class token, position embedding and transformer blocks `0..N-1`.
+Upstream's `get_params_groups()` already skips parameters with `requires_grad`
+False, so nothing else has to change, and the teacher is an EMA of the student,
+so its copies of those weights stop moving too. `N=0` is upstream behaviour.
+
+Verified on the real ViT-S/16 parameter list: `N=9` freezes 112 of 152 tensors,
+exactly blocks 0-8 plus the three embeddings, leaving blocks 9-11, the final
+norm and the DINO head trainable. The comparison is on the block index as an
+integer, not a string prefix, because `blocks.1` is a prefix of `blocks.10` and
+`blocks.11` and a prefix test would silently freeze three blocks too many.
+
+**Screening is ten times cheaper than a full run.** The collapse happens between
+epoch 0 and 3, so six epochs at `--saveckp_freq 1` -- about 50 minutes -- and
+then `feature_health.py` is enough to judge a configuration. Run 1's numbers are
+the bar: rank **13.4 at epoch 3** and **11.4 at epoch 6**, against A's 28.9.
+A configuration that holds the rank above about 20 at epoch 6 is worth letting
+run to completion; one that lands near 12 is not.
+
+Candidates, in the order worth trying:
+
+1. `--lr 0.00005` (peak 1.56e-6, ten times lower). No code change. Limits the
+   damage, though if the objective has a shortcut this only delays finding it.
+2. `--freeze_blocks 9`. Blocks 0-8 cannot be damaged at all.
+3. Both together, if neither alone is enough.
+
+**Not recommended: lowering `--out_dim`.** It looks like the obvious culprit --
+65,536 outputs for 2,402 windows is 27 dimensions per sample where ImageNet
+gets 0.05 -- but the DINO paper ablates `out_dim` and finds 65536 better than
+4096 better than 1024, so shrinking it may well make things worse.
+
+**Every screening run needs a fresh `--output_dir`.** The same directory
+resumes the previous run instead of starting the new configuration, and says
+so only in a line of log that is easy to miss.
 
 ### Told to the team, 7 Dec 2026
 

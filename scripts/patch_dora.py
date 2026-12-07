@@ -29,6 +29,12 @@ NEW_ARGS = '''    # ---- added by scripts/patch_dora.py (capstone fine-tuning) -
              'cut are dropped, because a cut breaks DoRA object tracking.')
     parser.add_argument('--decode_backend', default='auto', type=str,
         choices=['auto', 'decord', 'cv2'])
+    parser.add_argument('--freeze_blocks', default=0, type=int,
+        help='Freeze the patch embedding and the first N transformer blocks of '
+             'the student (0 = train everything, as upstream does). Fine-tuning '
+             'a mature backbone on 2,402 windows collapsed its features from '
+             '28.9 effective dimensions to 11.4; a frozen block cannot be '
+             'damaged, which is the standard remedy on a small dataset.')
     # ---------------------------------------------------------------
     return parser'''
 
@@ -74,6 +80,31 @@ NEW_INIT = '''    embed_dim = student.embed_dim
         from dora_finetune_utils import init_from_backbone
         init_from_backbone(student, teacher, args.pretrained_weights)
     # ------------------------------------------'''
+
+
+NEW_FREEZE = """    print(f"Student and Teacher are built: they are both {args.arch} network.")
+
+    # ---- patched by scripts/patch_dora.py ----
+    # get_params_groups() already skips params with requires_grad False, so
+    # switching it off here is all that is needed to keep them out of the
+    # optimizer. The teacher is an EMA of the student, so its copies of these
+    # weights stop moving too.
+    if getattr(args, 'freeze_blocks', 0) > 0:
+        frozen = 0
+        for pname, pparam in student.named_parameters():
+            tail = pname.split('backbone.', 1)[-1]
+            if 'backbone.' not in pname:
+                continue
+            hit = tail.startswith(('patch_embed', 'cls_token', 'pos_embed'))
+            if tail.startswith('blocks.'):
+                hit = int(tail.split('.')[1]) < args.freeze_blocks
+            if hit:
+                pparam.requires_grad = False
+                frozen += 1
+        total = sum(1 for _ in student.named_parameters())
+        print(f'froze {frozen}/{total} student tensors '
+              f'(patch embed + blocks 0..{args.freeze_blocks - 1})')
+    # ------------------------------------------"""
 
 
 def main():
@@ -134,7 +165,18 @@ def main():
             sys.exit("could not find `embed_dim = student.embed_dim`")
         applied.append(f"pretrained init ({n})")
 
-    # 4. upstream imports WT_dataset_1vid unconditionally, and WTDataloader.py
+    # 4. optional partial freeze, inserted at the print after the DDP wrap
+    # guard on the body, not on "freeze_blocks": edit 1 has already put
+    # that string into src as an argparse flag by the time we get here.
+    if "frozen += 1" not in src:
+        marker = ('    print(f"Student and Teacher are built: they are both '
+                  '{args.arch} network.")')
+        if marker not in src:
+            sys.exit("could not find the 'Student and Teacher are built' print")
+        src = src.replace(marker, NEW_FREEZE, 1)
+        applied.append("freeze_blocks (1)")
+
+    # 5. upstream imports WT_dataset_1vid unconditionally, and WTDataloader.py
     #    imports decord at module scope. decord has no Windows wheel and its
     #    Linux wheel sometimes fails to build, so main.py could not even start
     #    without it -- despite MammalNetClipDataset never needing it (it falls
