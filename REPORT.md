@@ -257,7 +257,7 @@ Results for k = 1 and 10 are in `runs/main/results/per_class.csv`.
 
 ### E5: t-SNE
 
-Each plot shows the candidate test images (PCA to 50 dimensions, then t-SNE with perplexity 30 and seed 0). Stars are the class prototypes built from all reference images. Each whole-image panel is followed by its crop panel. `tsne.py --ext A A_crop B B_crop` plots a chosen subset.
+Each plot shows the candidate test images (PCA to 50 dimensions, then t-SNE with perplexity 30 and seed 0). Stars are the class prototypes built from all reference images. Each whole-image panel is followed by its crop panel. `tsne.py --ext A A_crop V2B V2B_crop` plots a chosen subset.
 
 ![t-SNE by species](runs/main/results/tsne_species.png)
 
@@ -311,7 +311,7 @@ Each plot shows the candidate test images (PCA to 50 dimensions, then t-SNE with
 8. **Lighting alone almost identifies some animals on whole images.**
    - Squirrel (day only) and opossum (mostly night) score highest partly for that reason.
    - Cat and bobcat score lowest, and their mistakes follow the lighting. With A at k = 5 (episode 0), 19 of 50 cats are predicted as squirrel, the main daytime class, and 19 of 50 bobcats as opossum or raccoon, the main night-time classes.
-   - Cropping largely fixes this: cat goes from 8.1% to 31.1% and bobcat from 9.3% to 34.5% (A, k = 5).
+   - Cropping helps a lot, though both stay near the bottom: cat goes from 8.1% to 31.1% and bobcat from 9.3% to 34.5% (A, k = 5).
 
 ## 5. Classifier tool for Task 4
 
@@ -353,6 +353,8 @@ The same with `--crop`:
 ```
 
 These use the single episode-0 draw of reference images. The mean over 100 draws is 33.0% for A_crop; one-shot depends strongly on which reference photo is picked.
+
+The day/night split here does not contradict finding 4. It covers all 11 classes, and the class mix differs between day and night: squirrel is day-only, while opossum, raccoon and skunk are almost all night. E3 compares day and night on the 7 classes seen in both.
 
 **Checked:**
 - On those 550 images it gives exactly the same predictions and scores as `predictions_test.csv`, both for A and for A_crop at k = 1.
