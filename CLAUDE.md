@@ -961,6 +961,40 @@ Candidates, in the order worth trying:
 gets 0.05 -- but the DINO paper ablates `out_dim` and finds 65536 better than
 4096 better than 1024, so shrinking it may well make things worse.
 
+**Freezing 9 blocks also makes the run 62% lighter and 35% faster, measured
+8 Dec 2026 on the freeze9 run's own log:**
+
+| | run 1 (`freeze_blocks 0`) | freeze9 | change |
+|---|---|---|---|
+| `max mem` | 16,027 MiB | **6,162 MiB** | -62% |
+| s / step | 1.59 | **1.04** | -35% |
+| s / epoch (300 steps) | ~480 | **321** | -33% |
+| 20 epochs | 2.7 h | **~1.8 h** | |
+
+Both runs are `--batch_size_per_gpu 8`, 300 steps/epoch, so this is a like-for-
+like comparison. The cause is that blocks 0-8 no longer need a backward graph:
+section 11.10 records that `Attention.forward` materialises the full N x N
+attention matrix and keeps it for backward in all 12 blocks, and with
+`requires_grad False` on those blocks' parameters -- and an input that does not
+require grad either -- autograd never builds that subgraph, so those tensors are
+freed at once.
+
+**This removes the batch-size problem, which matters for the deadline.** 6.0 GiB
+fits a T4's 14.6 GiB with room to spare, so a frozen run does not have to drop
+to batch 4 on the slower card -- and batch 4 would have halved the effective lr
+as well (the linear scaling rule, above), confounding the freeze with a lr
+change and breaking the match with A' at batch 8. Keep batch 8 whatever card
+Colab gives.
+
+**Do not spend the headroom on a larger batch.** It would change the effective
+lr and break comparability with both run 1 and A'.
+
+**The warmup is unchanged and the schedule was verified against the log.** Peak
+lr is `0.0005 * 8 / 256` = 1.5625e-5 reached at step 600 (`--warmup_epochs 2` x
+300 steps), then cosine down to `min_lr` 1e-6. At global step 340 the log reads
+`lr: 0.000009`, and 1.5625e-5 * 340/600 = 8.85e-6, so the ramp is linear and
+correct. A rising lr early in the log is warmup, not a fault.
+
 **Every screening run needs a fresh `--output_dir`.** The same directory
 resumes the previous run instead of starting the new configuration, and says
 so only in a line of log that is easy to miss.
