@@ -34,7 +34,14 @@ NEW_ARGS = '''    # ---- added by scripts/patch_dora.py (capstone fine-tuning) -
              'the student (0 = train everything, as upstream does). Fine-tuning '
              'a mature backbone on 2,402 windows collapsed its features from '
              '28.9 effective dimensions to 11.4; a frozen block cannot be '
-             'damaged, which is the standard remedy on a small dataset.')
+             'damaged, which is the standard remedy on a small dataset. '
+             'N >= depth (12 for ViT-S) freezes the whole backbone, final '
+             'norm included, which is stage 1 of a head-warmup run.')
+    parser.add_argument('--init_from', default='', type=str,
+        help='Full checkpoint to copy student, teacher AND the projection head '
+             'from, keeping epoch 0 and a fresh optimizer. For stage 2 of a '
+             'head-warmup run; --pretrained_weights would discard the head and '
+             'auto-resume would also restore the finished schedules.')
     # ---------------------------------------------------------------
     return parser'''
 
@@ -93,22 +100,38 @@ NEW_FREEZE = """    # ---- patched by scripts/patch_dora.py ----
     # optimizer. The teacher is an EMA of the student, so its copies of these
     # weights stop moving too.
     if getattr(args, 'freeze_blocks', 0) > 0:
+        nblocks = len(student.backbone.blocks)
+        whole = args.freeze_blocks >= nblocks
         frozen = 0
         for pname, pparam in student.named_parameters():
-            tail = pname.split('backbone.', 1)[-1]
             if 'backbone.' not in pname:
                 continue
+            tail = pname.split('backbone.', 1)[-1]
             hit = tail.startswith(('patch_embed', 'cls_token', 'pos_embed'))
+            if whole and tail.startswith('norm.'):
+                hit = True          # N >= depth: freeze the whole backbone
             if tail.startswith('blocks.'):
                 hit = int(tail.split('.')[1]) < args.freeze_blocks
             if hit:
                 pparam.requires_grad = False
                 frozen += 1
         total = sum(1 for _ in student.named_parameters())
-        print(f'froze {frozen}/{total} student tensors '
-              f'(patch embed + blocks 0..{args.freeze_blocks - 1})')
+        tag = ' + final norm = WHOLE BACKBONE' if whole else ''
+        print(f'froze {frozen}/{total} student tensors (patch embed + blocks '
+              f'0..{min(args.freeze_blocks, nblocks) - 1}{tag})')
     # ------------------------------------------
     student, teacher = student.cuda(), teacher.cuda()"""
+
+
+NEW_INIT_FROM = """    # ---- patched by scripts/patch_dora.py ----
+    # Stage 2 of a head-warmup run. Runs BEFORE restart_from_checkpoint, so a
+    # checkpoint.pth already in --output_dir still wins and resume is unchanged.
+    if getattr(args, 'init_from', ''):
+        from dora_finetune_utils import init_from_full
+        init_from_full(student, teacher, dino_loss, args.init_from)
+    # ------------------------------------------
+
+    # ============ optionally resume training ... ============"""
 
 
 def main():
@@ -179,6 +202,14 @@ def main():
             sys.exit("expected exactly one 'student.cuda(), teacher.cuda()' line")
         src = src.replace(marker, NEW_FREEZE, 1)
         applied.append("freeze_blocks (1)")
+
+    # 4b. --init_from, inserted before the resume block so resume still wins
+    if "init_from_full" not in src:
+        marker = "    # ============ optionally resume training ... ============"
+        if src.count(marker) != 1:
+            sys.exit("expected exactly one 'optionally resume training' banner")
+        src = src.replace(marker, NEW_INIT_FROM, 1)
+        applied.append("init_from (1)")
 
     # 5. upstream imports WT_dataset_1vid unconditionally, and WTDataloader.py
     #    imports decord at module scope. decord has no Windows wheel and its

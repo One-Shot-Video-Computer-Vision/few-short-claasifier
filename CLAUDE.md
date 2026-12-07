@@ -513,9 +513,10 @@ it would not crash -- it would quietly spend two thirds of training in warmup.
 Set it to about 10% of `--epochs`; the notebook uses 2.
 
 **Two more patch edits were needed to make the code runnable at all**
-(`scripts/patch_dora.py` now makes **seven**, still idempotent, still
-revertible; the two added later are `torch.load(weights_only=False)`, without
-which no run could ever resume, and `--freeze_blocks`, below):
+(`scripts/patch_dora.py` now makes **eight**, still idempotent, still
+revertible; the three added later are `torch.load(weights_only=False)`, without
+which no run could ever resume, and `--freeze_blocks` and `--init_from`, both
+below):
 
 - `main.py` imports `WT_dataset_1vid` unconditionally and `WTDataloader.py`
   imports `decord` at module scope, so `main.py` could not even start without
@@ -1070,6 +1071,54 @@ has to change the objective or the head, not the size of the update:
 **With two days to the deadline, A' and the export matter more than a third C
 configuration.** A' has never been run and is the only experiment that licenses
 a claim about video; the export is Task 1's actual deliverable.
+
+### The head-warmup run (LP-FT), built 8 Dec 2026
+
+Of the two suspects for the collapse, the random projection head is the one a
+run can test directly, and the fix has a name in the literature.
+`--freeze_blocks` and `--lr` can only make the update smaller, and their limit
+is model A; this changes **what the backbone is pulled toward** instead of how
+far it travels, so unlike them it can in principle land above A.
+
+**The mechanism.** The releases are backbone-only, so DINOHead's 65,536
+outputs start random. Epoch 0 is protected by `--freeze_last_layer 1` and C@0
+is still level with A; the collapse begins in epochs 1-3, exactly when the
+backbone starts being distilled toward a teacher whose head is noise. Kumar et
+al., *Fine-Tuning can Distort Pretrained Features and Underperform
+Out-of-Distribution* (ICLR 2022), describe this failure and its remedy: train
+the head first with the body frozen (LP), then fine-tune (FT). Their premise is
+ours almost word for word -- a strong pretrained feature extractor, a small
+fine-tuning set, and an out-of-distribution test set.
+
+**Stage 1** `--freeze_blocks 12 --freeze_last_layer 0`, ~3 epochs. 12 >= the
+ViT-S depth, so the patch now freezes the final norm as well: 150 of 158
+tensors, leaving only the 8-tensor head trainable (verified). The backbone
+cannot change, so stage 1's own k-NN is A's by construction -- it is not an
+experiment, it is preparation -- and it is cheap, since autograd builds no
+graph for any block.
+
+**Stage 2** `--init_from <stage1>/checkpoint.pth --freeze_blocks 9`, into a
+**fresh `--output_dir`**. `--init_from` is new, because neither existing path
+works: `--pretrained_weights` is backbone-only and would throw the warmed-up
+head away, and auto-resume would also restore the optimizer, the epoch counter
+and therefore stage 1's finished schedules. It copies student, teacher, head
+and the DINO centre, and leaves epoch, optimizer and schedules fresh. Verified
+by round trip: 158 tensors into each of student and teacher, head included,
+centre carried, and it refuses a backbone-only file.
+
+**What counts as the result.** Compare stage 2's k-NN macro at epochs 3 and 6
+against freeze9's **31.1%** and **28.4%**, and against A's **33.6%**. Three
+outcomes, all reportable:
+
+| stage 2 at epoch 6 | reading |
+|---|---|
+| **above 33.6%** | the random head was the cause, and video fine-tuning helps |
+| 29-33% | the head was part of it; the rest is data and domain |
+| at or below 28.4% | the head was not the cause -- the shortcut or the domain gap is |
+
+Expect the middle row. A warm head removes one of the four confounds (section
+"THIS RUN made it worse"), it does not add data, shrink the domain gap or
+remove the clip-identity shortcut.
 
 ### Told to the team, 7 Dec 2026
 
