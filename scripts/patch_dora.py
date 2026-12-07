@@ -82,10 +82,13 @@ NEW_INIT = '''    embed_dim = student.embed_dim
     # ------------------------------------------'''
 
 
-NEW_FREEZE = """    print(f"Student and Teacher are built: they are both {args.arch} network.")
-
-    # ---- patched by scripts/patch_dora.py ----
-    # get_params_groups() already skips params with requires_grad False, so
+NEW_FREEZE = """    # ---- patched by scripts/patch_dora.py ----
+    # This MUST run before the DistributedDataParallel wrap. DDP builds its
+    # gradient reducer at construction time from the parameters that have
+    # requires_grad True, so freezing afterwards leaves the reducer waiting for
+    # gradients that never arrive and the first backward dies with "Expected to
+    # have finished reduction in the prior iteration", listing every frozen
+    # tensor. get_params_groups() already skips requires_grad False, so
     # switching it off here is all that is needed to keep them out of the
     # optimizer. The teacher is an EMA of the student, so its copies of these
     # weights stop moving too.
@@ -104,7 +107,8 @@ NEW_FREEZE = """    print(f"Student and Teacher are built: they are both {args.a
         total = sum(1 for _ in student.named_parameters())
         print(f'froze {frozen}/{total} student tensors '
               f'(patch embed + blocks 0..{args.freeze_blocks - 1})')
-    # ------------------------------------------"""
+    # ------------------------------------------
+    student, teacher = student.cuda(), teacher.cuda()"""
 
 
 def main():
@@ -165,14 +169,14 @@ def main():
             sys.exit("could not find `embed_dim = student.embed_dim`")
         applied.append(f"pretrained init ({n})")
 
-    # 4. optional partial freeze, inserted at the print after the DDP wrap
-    # guard on the body, not on "freeze_blocks": edit 1 has already put
-    # that string into src as an argparse flag by the time we get here.
+    # 4. optional partial freeze, inserted BEFORE the DDP wrap (see NEW_FREEZE:
+    # after the wrap it crashes the first backward). Guard on the body, not on
+    # "freeze_blocks": edit 1 has already put that string into src as an
+    # argparse flag by the time we get here.
     if "frozen += 1" not in src:
-        marker = ('    print(f"Student and Teacher are built: they are both '
-                  '{args.arch} network.")')
-        if marker not in src:
-            sys.exit("could not find the 'Student and Teacher are built' print")
+        marker = "    student, teacher = student.cuda(), teacher.cuda()"
+        if src.count(marker) != 1:
+            sys.exit("expected exactly one 'student.cuda(), teacher.cuda()' line")
         src = src.replace(marker, NEW_FREEZE, 1)
         applied.append("freeze_blocks (1)")
 

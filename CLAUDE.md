@@ -909,11 +909,38 @@ Upstream's `get_params_groups()` already skips parameters with `requires_grad`
 False, so nothing else has to change, and the teacher is an EMA of the student,
 so its copies of those weights stop moving too. `N=0` is upstream behaviour.
 
-Verified on the real ViT-S/16 parameter list: `N=9` freezes 112 of 152 tensors,
-exactly blocks 0-8 plus the three embeddings, leaving blocks 9-11, the final
-norm and the DINO head trainable. The comparison is on the block index as an
-integer, not a string prefix, because `blocks.1` is a prefix of `blocks.10` and
-`blocks.11` and a prefix test would silently freeze three blocks too many.
+Verified on the real ViT-S/16 parameter list: `N=9` freezes **112 of 158**
+tensors, exactly blocks 0-8 plus `cls_token`, `pos_embed` and the patch
+embedding's weight and bias, leaving blocks 9-11, the final norm and the
+8-tensor DINO head trainable. `get_params_groups()` then hands the optimizer
+17 + 29 = **46** parameters, which is 158 - 112, so the exclusion is confirmed
+end to end rather than assumed. An earlier note here said 112/152; 152 was
+wrong -- the student is `MultiCropWrapper(vit_small, DINOHead)`, 150 backbone
+tensors plus 8 head tensors, so the printed line reads
+`froze 112/158 student tensors (patch embed + blocks 0..8)`. The comparison is
+on the block index as an integer, not a string prefix, because `blocks.1` is a
+prefix of `blocks.10` and `blocks.11` and a prefix test would silently freeze
+three blocks too many.
+
+**The freeze must happen BEFORE the DDP wrap, and getting that wrong cost a
+run.** `requires_grad = False` set after
+`nn.parallel.DistributedDataParallel(student, ...)` does not take a parameter
+out of DDP's gradient reducer, which is built at construction time from
+whatever had `requires_grad` True then. The second iteration's backward then
+dies with `RuntimeError: Expected to have finished reduction in the prior
+iteration before starting a new one`, listing all 112 frozen tensors as
+"Parameter indices which did not receive grad".
+
+The first insertion point was upstream's
+`print(f"Student and Teacher are built...")`, which is **after** the wrap
+(main.py line 210 wraps the student, 216 prints). The hunk now goes in before
+`student, teacher = student.cuda(), teacher.cuda()` (line 198), where the
+student is already `MultiCropWrapper`-ed -- so the `backbone.` name test still
+matches -- but nothing is in DDP yet. Reproduced and fixed in isolation with a
+single-rank gloo DDP run on CPU: freezing after the wrap raises that exact
+error on step 2, freezing before it runs three steps clean.
+`find_unused_parameters=True` would also silence it, but it costs a graph
+traversal every iteration and hides the real problem.
 
 **Screening is ten times cheaper than a full run.** The collapse happens between
 epoch 0 and 3, so six epochs at `--saveckp_freq 1` -- about 50 minutes -- and
