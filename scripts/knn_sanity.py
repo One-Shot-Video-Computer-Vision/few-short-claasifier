@@ -200,6 +200,10 @@ def features_for(spec, name, paths, feature_dir, batch_size, num_workers, refres
     print(f"[{name}] extracting {len(paths)} validation features ...", flush=True)
     feats = extract_features(model, paths, batch_size=batch_size,
                              num_workers=num_workers, progress_every=500)
+    # np.savez will not create the directory, and outputs/features is
+    # gitignored, so a fresh clone has none. On Colab that turned 20 minutes
+    # of feature extraction into FileNotFoundError at the moment of writing.
+    os.makedirs(feature_dir, exist_ok=True)
     np.savez(own, feats=feats, paths=np.array(paths))
     del model
     try:
