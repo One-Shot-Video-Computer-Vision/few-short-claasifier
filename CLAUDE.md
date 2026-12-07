@@ -694,6 +694,70 @@ section 2 asks for the "same frames", and stopped: both sets come from the same
 data, and on the shortest clips Art's 8-per-video spread covers more of the
 clip than four overlapping windows do.
 
+### The result, measured 7 Dec 2026: fine-tuning made it WORSE
+
+The run finished all 20 epochs and `knn_sanity.py` ranked every saved
+checkpoint against model A on the validation cameras. **No checkpoint beats A.**
+
+| checkpoint | k=10 macro | k=20 macro | vs A at k=10 |
+|---|---|---|---|
+| **A** (no fine-tuning) | **33.6%** | **35.1%** | -- |
+| C@0 | 32.1% | 33.8% | -1.5 |
+| C@3 | 27.8% | 29.8% | -5.8 |
+| **C@6** | **19.1%** | 19.4% | **-14.5** (worst) |
+| C@9 | 20.3% | 23.2% | -13.3 |
+| C@12 | 24.9% | 25.2% | -8.7 |
+| C@15 | 26.5% | 26.4% | -7.1 |
+
+Chance is 9.1%, so every checkpoint still carries real signal; the fine-tuning
+simply moved the features away from what this task needs, and the curve is a U:
+down to epoch 6, then a partial recovery.
+
+**This is not a bug.** A reproduces 33.6% / 35.1% exactly as recorded in
+section 11.9, every checkpoint loaded with `ignored=0 tensors`, each produced
+different features, and the trend has a shape rather than scattering. The eval
+and the export also agree on which weights they read: `_clean_state_dict` tries
+`teacher` first and `export_backbone.py` defaults to `--which teacher`, so the
+numbers above describe the file that would be handed over.
+
+**The learning-rate worry recorded above was backwards.** The risk flagged was
+that 1.56e-5 over 6,000 steps might barely move a backbone trained for 800
+ImageNet epochs. It moved it far enough to cost 14.5 pp. The problem is the
+direction of the update, not its size, and that inverts the fix: the knob to
+try is a *lower* lr, not a higher one.
+
+Two mechanisms fit the shape, both verifiable in the code:
+
+- **The DINO head starts random.** The releases are backbone-only, so the
+  65,536-dim projection head is fresh, and `--freeze_last_layer 1` protects only
+  epoch 0 -- exactly where C@0 is still level with A and the collapse begins
+  immediately after. For the next 19 epochs the backbone is distilled toward a
+  teacher whose head was noise to begin with. DINO's own recipe gives that head
+  100+ epochs to become a usable target; we gave it 20.
+- **Catastrophic forgetting across a real domain gap.** MammalNet segments are
+  edited YouTube footage -- moving camera, close framing, following the animal.
+  Caltech camera traps are static, often IR at night, with a small distant
+  animal in clutter. Overwriting ImageNet features with the former is not
+  obviously progress toward the latter.
+
+**Reportable either way, and A' is now the decisive experiment.** If DINO on the
+same frames also degrades, the finding is about the data and the domain gap, not
+about DoRA; if A' holds up, the finding is that DoRA's video objective loses to
+an image objective on identical data. Task 2 must be run and must be told this.
+
+**The headline number is still unmeasured.** `knn_sanity.py` is the proxy used
+to rank checkpoints; the project's metric is one-shot with one reference per
+species, where A scores 19.1% +/- 3.1 (section 11.5). C's one-shot number has to
+come from person 4's `src/run_experiments.py`, not from the table above.
+
+Next experiments, in order of value:
+
+1. Export C@15 and C@0 and run the real one-shot eval on both.
+2. One more 2.7 h run at `--lr 0.00005` (peak 1.56e-6, 10x lower) into a **new
+   `--output_dir`**, since the same directory would resume the old run instead.
+   If C then beats A, the result becomes "video helps when the fine-tuning is
+   gentle enough"; if it does not, the domain-gap reading is confirmed.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
