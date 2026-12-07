@@ -1012,6 +1012,65 @@ correct. A rising lr early in the log is warmup, not a fault.
 resumes the previous run instead of starting the new configuration, and says
 so only in a line of log that is easy to miss.
 
+### freeze9 result, 8 Dec 2026: the damage is 64% smaller, and the
+### screening criterion I set was wrong
+
+Second run, identical to run 1 except `--freeze_blocks 9`, measured at epochs
+0, 3 and 6 from a second Colab session on CPU while the first kept training:
+
+| epoch | run 1 rank | freeze9 rank | run 1 k-NN | freeze9 k-NN |
+|---|---|---|---|---|
+| A | 28.9 | 28.9 | 33.6% | 33.6% |
+| 0 | 26.8 | **28.6** | 32.1% | **33.2%** |
+| 3 | 13.4 | **19.1** | 27.8% | **31.1%** |
+| **6** | 11.4 | **11.6** | **19.1%** | **28.4%** |
+
+`mean cos` at epoch 6 is 0.545 against run 1's 0.590; `dim std/mean` is 0.27
+in both, as in every measurement so far.
+
+**The gap to A shrank from -14.5 pp to -5.2 pp, a 64% reduction**, and that is
+the result. But the number I had nominated as the pass/fail test did not move
+at all.
+
+**The bar of "effective rank > 20 at epoch 6" was a badly reasoned criterion,
+and this run shows why.** Rank is measured on the final CLS output, which still
+passes through blocks 9-11 and they are still training; freezing blocks 0-8
+never had a mechanism to stop the last three from compressing the output. Run 1
+and freeze9 land on 11.4 and 11.6 -- indistinguishable -- while their k-NN
+differs by 9.3 pp. So:
+
+- **Effective rank is not a sufficient screen.** It detects *that* the encoder
+  compressed, not whether what survived is useful. Use it alongside the k-NN
+  macro, never instead of it, and treat the k-NN number as the decision.
+- **It is strong confirmation of the reading already recorded above**, that
+  "the features did not become too small; the directions that survived encode
+  the wrong thing". Two runs now sit at the same rank with wildly different
+  accuracy, which is as direct a demonstration as this project can get.
+- Why freezing helps at all: blocks 0-8 keep their ImageNet features exactly,
+  so whatever the objective does to the last three blocks, the earlier
+  representation it is composed from is intact.
+
+**This family of fixes cannot produce C > A, and that is a matter of logic, not
+of tuning.** Freeze more and the damage falls; freeze all twelve blocks and the
+backbone is unchanged, which is model A by definition. Lowering the lr is the
+same argument. So `--freeze_blocks` and `--lr` can move C from "much worse" to
+"slightly worse"; neither can make video fine-tuning help. Anything that could
+has to change the objective or the head, not the size of the update:
+
+1. **The head is the untested suspect.** The 65,536-dim projection head starts
+   random on a mature backbone, a mismatch the paper never has (section 9).
+   A two-stage run -- `--freeze_blocks 12` for ~3 epochs so the head learns
+   against a fixed target, then resume with `--freeze_blocks 9` -- tests it.
+   Stage 1 cannot change the features (the backbone is frozen, so stage 1's own
+   k-NN is A's by construction); the question is whether stage 2 then degrades
+   less than this run did.
+2. **The clip-identity shortcut** is the other suspect, and A' tests it without
+   any new code.
+
+**With two days to the deadline, A' and the export matter more than a third C
+configuration.** A' has never been run and is the only experiment that licenses
+a claim about video; the export is Task 1's actual deliverable.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
