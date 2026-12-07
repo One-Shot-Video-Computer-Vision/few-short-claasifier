@@ -14,11 +14,21 @@ def main():
     ap.add_argument("--models", nargs="*", default=list(MODELS))
     ap.add_argument("--out-dir", default="checkpoints")
     args = ap.parse_args()
+
+    # A typo used to print one warning and carry on with exit status 0, so the
+    # download silently did nothing and the failure surfaced much later as
+    # "no checkpoint at checkpoints/A_dino_imagenet.pth" inside knn_sanity.py.
+    # Registry keys are full names: "A" is not one, and would be ambiguous
+    # between A_dino_imagenet and A_dino_venice_100ep anyway.
+    unknown = [m for m in args.models if m not in MODELS]
+    if unknown:
+        sys.exit("unknown model name(s): " + ", ".join(unknown)
+                 + "\nuse a full registry key:\n  " + "\n  ".join(MODELS))
+
     os.makedirs(args.out_dir, exist_ok=True)
+    failed = []
 
     for name in args.models:
-        if name not in MODELS:
-            print(f"!! unknown model {name}; known: {list(MODELS)}"); continue
         cfg = MODELS[name]
         dest = os.path.join(args.out_dir, name + ".pth")
         if os.path.exists(dest) and os.path.getsize(dest) > 1_000_000:
@@ -35,8 +45,15 @@ def main():
             print(f"       -> {dest}  {os.path.getsize(dest)/1e6:.0f} MB")
         else:
             print(f"   FAILED: {(r.stderr or r.stdout or '')[-400:]}")
+            failed.append(name)
             if os.path.exists(dest):
                 os.remove(dest)
+
+
+    if failed:
+        # All four B / A-venice releases are 404 (CLAUDE.md 11.1), so asking
+        # for one is expected to land here. Exit non-zero so a caller notices.
+        sys.exit("could not download: " + ", ".join(failed))
 
 
 if __name__ == "__main__":

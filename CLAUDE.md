@@ -363,6 +363,19 @@ Recommended fine-tuning config:
   LF as CRLF and `diff` reports every line as changed, making the patch unreviewable.
 - Python's `__pycache__` can serve a stale module within ~2 s of an edit on
   Windows; a filter that "does nothing" immediately after editing may be stale.
+- `scripts/fetch_checkpoints.py --models A` downloaded nothing and still exited
+  0: the registry key is `A_dino_imagenet`, and an unknown name only printed
+  `!! unknown model A` before carrying on. The warning scrolled past and the
+  failure surfaced later as `FileNotFoundError: no checkpoint at
+  checkpoints/A_dino_imagenet.pth` from `knn_sanity.py`, after the test images
+  had been downloaded. Unknown names and failed downloads are now both fatal,
+  and the error prints the registry keys. Short aliases were deliberately not
+  added: `A` is ambiguous between `A_dino_imagenet` and `A_dino_venice_100ep`.
+- **Source files in this repo are CRLF.** A patch script that searches for a
+  multi-line block must read with `newline=""` and convert its own search
+  strings, or `str.count()` returns 0 and the edit looks like a missing anchor
+  rather than a line-ending mismatch. (`sed | cat -A` does not show the ``
+  here, so it is no help in spotting this.)
 - The generator for `notebooks/finetune_colab.ipynb` split each cell's text on
   newlines without keeping them, so every `source` entry was a bare line.
   nbformat wants one list entry per line, each still ENDING in a newline
