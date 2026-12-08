@@ -369,3 +369,38 @@ ceiling. It helps early (+2.2 pp at the peak) and hurts late (-2.4 pp by epoch
   shift at all. Use an IR detector (`src/check_night.py`), never the
   `night_by_time` column, and state this as a limitation.
 - **No seed repeats anywhere.** Every number above is one run.
+
+## 9. If you drop frames that contain no animal
+
+Record **how many and from which classes**, and tell us. It goes in the
+report, and it breaks the match with model C unless C is retrained on the same
+reduced set.
+
+## 10. The other bundle, and why you must not train on it
+
+`data/frames_div.tar` (11,256 JPEGs, 1,407 clips, 448 MB) exists to test
+whether the fine-tuning *data* is what damages these backbones. **It is not a
+Task 2 deliverable.** Model C trains on Art's clips, so A' must use Art's
+frames or C vs A' stops meaning anything.
+
+It has now been run (row **G** in section 2) and the answer is that the two
+bundles are **tied** at identical method, so there is nothing to gain by
+switching and a comparison to lose. Use `frames_art.tar`, which is in this
+folder.
+
+---
+
+## This folder
+
+| file | what |
+|---|---|
+| `CLAUDE.md` | **this file -- the only document you need** |
+| `frames_art.tar` | 139 MB, 4,286 JPEGs, 10 classes, ImageFolder layout |
+
+`coyote_proxy` is **wolf** and `rabbit_proxy` is **hare**, because MammalNet
+has neither coyote nor cottontail. Anyone writing those rows up must say so.
+
+Questions that this file does not answer are in the project's own `CLAUDE.md`
+at the repository root -- but it is 100 KB and almost none of it is about your
+task.
+
