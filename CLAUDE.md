@@ -2260,3 +2260,103 @@ mechanism said MammalNet's close framing should transfer to large animals in
 frame; instead the colour/greyscale axis dominated and the size axis went the
 other way. Writing the prediction down first is what makes that reportable
 rather than invisible.
+
+### The full one-shot curve, 8 Dec 2026: specialisation, measured on 10 checkpoints
+
+All ten LP-FT checkpoints scored on the real metric. The proxy had said they
+get monotonically worse, so they had never been scored; the proxy's sign was
+wrong, so they had to be.
+
+| ckpt | steps | k=1 | k=5 | seen | relative | unseen | colour | ir | near | far |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **A** | -- | 19.1 | 24.4 | 18.5 | 9.1 | 27.1 | 20.9 | 18.0 | 20.6 | 19.0 |
+| C_ep0 | 300 | 19.2 | 24.7 | 18.6 | 8.9 | 27.2 | 21.1 | 18.0 | 20.6 | 19.1 |
+| **C_ep1** | 600 | **19.4** | 25.3 | 19.1 | 8.4 | 27.2 | 21.6 | 18.0 | 20.7 | 19.5 |
+| **C_ep2** | 900 | 19.2 | **25.4** | 19.1 | 7.9 | 26.9 | 21.6 | 17.7 | 20.3 | 19.6 |
+| C_ep3 | 1200 | 19.1 | 25.3 | **19.2** | 7.6 | 26.4 | **21.7** | 17.5 | 20.0 | 19.5 |
+| C_ep4 | 1500 | 18.9 | 25.0 | **19.2** | 7.4 | 26.0 | 21.6 | 17.3 | 19.7 | 19.5 |
+| C_ep5 | 1800 | 18.8 | 24.8 | 19.1 | 7.2 | 25.9 | 21.5 | 17.1 | 19.6 | 19.4 |
+| C_ep6 | 2100 | 18.7 | 24.6 | 19.1 | 7.2 | 25.8 | 21.5 | 17.1 | 19.5 | 19.4 |
+| C_ep9 | 3000 | 18.7 | 24.5 | 19.0 | 7.1 | 25.7 | 21.4 | 17.0 | 19.4 | 19.4 |
+
+**Best C beats A at both k: +0.3 pp at k=1 (ep1) and +1.0 pp at k=5 (ep2).**
+
+### The overall peak is a crossover of two opposing monotone trends
+
+This is the result, and it is far stronger than the headline number. Nothing in
+the per-slice columns peaks where the total does:
+
+| slice | trend across 3,000 steps | at ep9 |
+|---|---|---|
+| **seen** (6 species in the video) | rises to +0.7 at ep3, then holds | **+0.5, never below A** |
+| **colour** (38% of queries) | rises to +0.8 at ep3, then holds | **+0.5, never below A** |
+| **unseen** | falls monotonically from +0.1 | **-1.4** |
+| **infrared** (62% of queries) | falls monotonically from 0.0 | **-1.0** |
+| **relative** (hare for rabbit, wild cat for cat) | falls monotonically from -0.2 | **-2.0, the worst** |
+| **near** | falls monotonically | **-1.2** |
+| far | rises then holds | +0.4 |
+
+**So fine-tuning does two things at once and they are both monotone in training
+steps: it keeps improving the training distribution and keeps destroying
+everything else.** The overall number peaks at 600-900 steps because that is
+where the gain stops outrunning the loss, not because the model stops learning.
+Train it ten times longer and `seen` and `colour` stay above A while the total
+falls to -0.4.
+
+That is **specialisation**, stated as a measurement rather than an
+interpretation: 6 species of video bought +0.7 pp on those species and cost
+2.0 pp on the two the video only approximated by genus.
+
+**The genus proxies did the most damage of anything measured here.** MammalNet
+has no cottontail and no house cat, so `rabbit` was trained on hare and `cat`
+on wild cats. Those two classes fall 2.0 pp -- four times the gain on the
+species that were actually present. A near-miss label is worse than no label
+at all for this, which is a concrete warning for anyone matching a video corpus
+to a camera-trap class list by genus.
+
+### The saturation curve, and what counts as evidence
+
+`modality=colour & class=squirrel`, paired against A on the same draws, is the
+single largest slice in the project and it saturates:
+
+| ckpt | k=1 diff | k=5 diff | draws won (k=5) |
+|---|---|---|---|
+| ep0 | +0.85 | +1.63 | 89% |
+| ep1 | +3.62 | -- | -- |
+| ep2 | +5.49 | -- | -- |
+| ep3 | +6.80 | **+10.62** | **96%** |
+| ep4 | +7.50 | **+11.41** | **95%** |
+| ep5 | +7.64 | +11.35 | 94% |
+| ep9 | +7.60 | +10.82 | 93% |
+
+Ten checkpoints, one rising-then-flat curve, a win rate that reaches **96% of
+200 draws**. Squirrel is 1.3% infrared, is in the video, and has the project's
+smallest animals (median box 1.0% of frame).
+
+**On significance, stated honestly.** `find_edge.py`'s bar is |mean| >= 2x the
+*per-draw* standard deviation, which nothing here clears -- +11.41 against an
+sd of 6.82 is 1.7x. That bar is deliberately conservative and it is not the
+right statistic for "is the mean nonzero": the standard error of the mean over
+200 draws is 6.82/sqrt(200) = 0.48, and a sign test on 95% of 200 draws has a
+p-value below 1e-30. **But the draws are not independent samples of a
+population** -- they resample the same 326 reference images against the same
+300 query images -- so the sign test licenses "this is not reference-draw
+noise", not "this generalises to other camera traps". Both statements belong in
+the report, and 77 slices were searched.
+
+### What this does to the proxy finding, precisely
+
+The k-NN proxy was **right about which checkpoint and wrong about the
+comparison to A**. Its ordering within the run (ep0 and ep1 best, then
+declining) matches the one-shot ordering (ep1 and ep2 best, then declining);
+what it inverted was the sign against the model it started from. So the proxy
+is usable for checkpoint selection inside a run and must not be used to decide
+whether fine-tuning helped at all.
+
+### H3 is falsified on all ten checkpoints
+
+Across-camera standard deviation: A 8.9, and C runs 9.0, 9.2, 9.1, 9.0, 8.9,
+8.9, 8.9, 8.9, 8.9, 8.9. Worst camera 1.6% -> 1.5%. DoRA's object masking did
+not reduce the dependence on the camera, at any training budget. The prediction
+that "a model with A's mean and a smaller spread is the better one to deploy"
+remains the right thing to want and this model does not deliver it.
