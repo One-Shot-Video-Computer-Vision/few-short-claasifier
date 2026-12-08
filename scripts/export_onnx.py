@@ -68,6 +68,15 @@ def main():
     ap.add_argument("--test-images", nargs="*", default=None,
                     help="default: a few from data/images")
     ap.add_argument("--min-cos", type=float, default=0.9999)
+    ap.add_argument("--int8", action="store_true",
+                    help="also write <out>.int8.onnx.txt: dynamic uint8 weights, "
+                         "22 MB instead of 87, which is what the demo ships. "
+                         "The .txt suffix is not cosmetic -- the artifact host "
+                         "serves no .onnx extension, and the page fetches the "
+                         "bytes and hands ORT a Uint8Array, so the content type "
+                         "never matters. Verified separately, at a lower bar: "
+                         "quantisation costs real accuracy.")
+    ap.add_argument("--min-cos-int8", type=float, default=0.99)
     ap.add_argument("--opset", type=int, default=17)
     a = ap.parse_args()
 
@@ -109,6 +118,31 @@ def main():
                  "browser would embed images differently from the evaluation."
                  % (worst, a.min_cos))
     print("verified: worst cosine %.6f over %d images" % (worst, len(imgs)))
+
+    if a.int8:
+        import onnx
+        from onnxruntime.quantization import quantize_dynamic, QuantType
+        merged = a.out + ".merged.onnx"
+        # torch writes the weights beside the graph as external data; the
+        # quantiser needs them in one file.
+        onnx.save(onnx.load(a.out), merged, save_as_external_data=False)
+        q = a.out + ".int8.onnx.txt"
+        quantize_dynamic(merged, q, weight_type=QuantType.QUInt8)
+        os.remove(merged)
+        qs = ort.InferenceSession(q, providers=["CPUExecutionProvider"])
+        worst8 = 1.0
+        for p in imgs:
+            x = preprocess(p)
+            with torch.inference_mode():
+                t = model(torch.from_numpy(x)).numpy()[0]
+            o = qs.run(None, {"image": x})[0][0]
+            worst8 = min(worst8, float(t @ o / (np.linalg.norm(t) * np.linalg.norm(o))))
+        print("int8 %s (%.0f MB), worst cosine %.5f"
+              % (q, os.path.getsize(q) / 1024 ** 2, worst8))
+        if worst8 < a.min_cos_int8:
+            os.remove(q)
+            sys.exit("REFUSED: int8 worst cosine %.5f below %.5f, file deleted"
+                     % (worst8, a.min_cos_int8))
     print("\nBrowser side must use exactly: resize to 224x224 (squash, no "
           "crop), /255, subtract %s, divide %s, NCHW." % (list(MEAN), list(STD)))
 
