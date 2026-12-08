@@ -1,0 +1,3 @@
+A              colour 20.9 +/- 5.2  ir 18.0 +/- 3.7  (n colour 1254, ir 2046)
+AG_base0       colour 20.5 +/- 5.1  ir 17.6 +/- 3.7  (n colour 1254, ir 2046)
+early3_9       colour 21.0 +/- 5.3  ir 17.1 +/- 3.5  (n colour 1254, ir 2046)
