@@ -1238,6 +1238,74 @@ below what DINO's recipe is designed for, so this is the only remaining lever
 with a mechanism, not a likely win. **A' and the export are worth more to the
 report than a fourth C configuration**, and A' has still never been run.
 
+### Model A' is built and verified, 8 Dec 2026 (the run itself is still owed)
+
+A' had never been started because `main_dino.py` cannot do it: DINO's trainer
+is a from-scratch pretraining script with **no `--pretrained_weights`**, so
+every run would begin from random weights and C vs A' would measure the
+initialisation as well as the method. `scripts/patch_dino.py` fixes that with
+four idempotent, revertible edits, mirroring `patch_dora.py`:
+
+| # | edit | why |
+|---|---|---|
+| 1 | `--pretrained_weights` in argparse | does not exist upstream |
+| 2 | load it into the **raw ViTs**, before `MultiCropWrapper` and before DDP | same ordering rule that cost a DoRA run |
+| 3 | `--local_crops_size`, default 96 | DINO hard-codes 96, DoRA 112; incidental, so A' passes 112 |
+| 4 | `torch.load(weights_only=False)` in `utils.py` (2 sites) | resume fails on torch >= 2.6, *after* an epoch is paid for |
+
+**No dataset patch is needed.** `main_dino.py` line 145 is
+`datasets.ImageFolder(args.data_path)` and Art's frames are already
+`<class>/<youtube_id>_f<NN>.jpg`. DINO never reads the label.
+
+**Verified offline against the real checkpoint, not assumed.** Both patched
+files parse; the patch is idempotent and `--revert` restores the originals
+byte-for-byte. Running the inserted hunk verbatim against
+`checkpoints/A_dino_imagenet.pth` loads **150 tensors, 0 ignored** into student
+and teacher, `max |student - teacher|` is **0.0**, all 150 tensors differ from
+a fresh random init, and a junk file is refused with 150 missing keys. The crop
+hunk was tested by instantiating the patched `DataAugmentationDINO`: it returns
+2 globals at 224 plus 6 locals at the requested size, and still defaults to 96.
+
+**The frames.** `deliver/for_aprime/frames_art.tar`, 139 MB, 4,286 JPEGs,
+10 classes, repacked from `mammalnet_frames_full/` for a one-command Colab
+extract. `coyote_proxy` is wolf and `rabbit_proxy` is hare; anyone writing
+those rows up must say so.
+
+**The settings, and why each one is C's rather than DINO's good defaults:**
+
+| flag | value | reason |
+|---|---|---|
+| `--batch_size_per_gpu` | 8 | C's. Batch feeds the linear scaling rule, so changing it changes the effective lr |
+| `--epochs` | **11** | 4,286 / 8 = **535 steps/epoch** (`drop_last=True`), x 11 = **5,885** against C's 6,000 = 98% |
+| `--lr` | 0.0005 | `main_dino.py` line 239 has the same scaling rule, so peak = 0.0005 x 8 / 256 = **1.5625e-5**, identical to C |
+| `--warmup_epochs` | 1 | C used 2 of 20; upstream's default 10 would swallow an 11-epoch run |
+| `--warmup_teacher_temp_epochs` | 2 | C used 3 of 20 |
+| `--out_dim` / `--norm_last_layer` | 65536 / false | C's head. Released weights are backbone-only, so A''s head starts **random too** -- A' removes the random head as a confound by sharing it, not by avoiding it |
+| `--use_fp16` | true | C had no choice; running A' in fp32 would confound precision with method, in A''s favour |
+| `--local_crops_number` / `--local_crops_size` | 6 / **112** | C's, and the paper's number |
+| `--saveckp_freq` | 2 | epochs 0,2,4,6,8,10. Checkpoints are ~430 MB, so 1 would write ~4.7 GB |
+| `--output_dir` | on Drive | `/content` is wiped when the session drops; resume reads `<output_dir>/checkpoint.pth` |
+
+**Compare at matched steps, not matched epochs:** A'@0 ~ C@1, A'@2 ~ C@4,
+A'@4 ~ C@8, A'@6 ~ C@11, A'@8 ~ C@15, A'@10 ~ C@19.
+
+**What is deliberately not matched, because it IS the method:** frames per
+sample (8 vs 1), global crops (DoRA's 1 crop becomes 3 MOT-masked views, DINO
+makes 2), and therefore cost -- 694 tokens per sample against C's 7,128, so
+expect **~2-3 GiB and 20-40 min on a T4** against C's 15.7 GiB and 2.7 h.
+
+**How to read the outcome.** The bar is A's **33.6%** macro at k=10 on the
+validation cameras, and C's best three runs are -14.5, -5.2 and -3.0 pp.
+
+| A' at matched steps | reading |
+|---|---|
+| falls about as much as C | the cause is the **data** -- its size, redundancy and distance from camera traps. C's -3.0 pp is then not about video at all |
+| holds up, or beats A | the cause is **DoRA's video objective** -- most plausibly the clip-identity shortcut, since A' draws its crops from single images and cannot exploit it |
+| falls much further than C | video fine-tuning is the *better* of the two on this data, and the write-up changes shape completely |
+
+Either of the first two is a result worth reporting, which is why A' outranks a
+fourth C configuration with the deadline this close.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
