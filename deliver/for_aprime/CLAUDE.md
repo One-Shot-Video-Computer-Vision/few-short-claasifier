@@ -10,7 +10,7 @@ load it automatically.
 
 | | where |
 |---|---|
-| **the code** | `git clone -b task1b-training https://github.com/One-Shot-Video-Computer-Vision/few-short-claasifier.git` -- public, no access needed |
+| **the code** | `git clone -b task1b-training https://github.com/One-Shot-Video-Computer-Vision/few-short-claasifier.git` -- public, no access needed. The branch is named for Task 1 but holds the DINO work too, because Pete ran the A' experiments himself; you are on the right branch. `main` does not have these scripts. |
 | **the training frames**, `frames_art.tar`, 139 MB | **ask Pete.** It is deliberately NOT in git (`.gitignore` excludes `deliver/*/*.tar`), so cloning will not give it to you. It lives at `MyDrive/cv/frames_art.tar` on his Drive |
 
 You also need a **Colab GPU session**; a T4 is enough (the whole run peaks at
