@@ -58,3 +58,10 @@ runs/main/features/
 # scripts/build_ena24_refs.py; the chosen 330 rows ARE committed, as the
 # manifest outputs/testset/ena24_refs.csv
 data/ena24/
+
+# demo build artefacts: ONNX graph and the onnxruntime-web files, both
+# re-fetchable (scripts/export_onnx.py and cdn.jsdelivr.net)
+demo/*.onnx
+demo/*.onnx.txt
+demo/*.onnx.data
+demo/ort/

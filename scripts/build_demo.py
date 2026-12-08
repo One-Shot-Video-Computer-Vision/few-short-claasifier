@@ -113,6 +113,9 @@ def main():
                          "report quotes.")
     ap.add_argument("--n-ref", type=int, default=8)
     ap.add_argument("--n-qry", type=int, default=24)
+    ap.add_argument("--onnx", nargs="*", default=None,
+                    help="model names that have a model_<NAME>.int8.onnx file "
+                         "beside the page, so upload mode can use them")
     a = ap.parse_args()
 
     global N_REF, N_QRY
@@ -218,7 +221,8 @@ def main():
                 group=[GROUP.get(c, "unseen") for c in classes],
                 cols=COLS, tile=[TILE_W, TILE_H], n_ref=N_REF, n_qry=N_QRY,
                 dim=int(models[0][1].shape[1]),
-                model_names=[n for n, _ in models], feats=feats, items=items)
+                model_names=[n for n, _ in models], feats=feats, items=items,
+                onnx=a.onnx or [])
     with open(os.path.join(a.out, "data.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"))
     kb = os.path.getsize(os.path.join(a.out, "data.json")) / 1024
@@ -323,6 +327,12 @@ dialog::backdrop{background:#000b}
           <button id="allir">ภาพ IR</button>
         </div>
       </div>
+      <div>
+        <div class="lbl">ภาพของคุณเอง</div>
+        <div class="row" style="margin-top:6px">
+          <button id="tryown">ลองภาพของคุณ</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -367,6 +377,13 @@ dialog::backdrop{background:#000b}
     นี่คือเหตุผลที่รายงานต้องเฉลี่ยหลายรอบ ไม่ใช่เลือกภาพสวย ๆ ใบเดียว<br>
     แล้วลองเพิ่ม <b style="color:var(--ink)">k</b> — ความแม่นขึ้นและแกว่งน้อยลง เพราะ prototype
     เฉลี่ยจากหลายใบ (ในรายงาน k=1 20.5% · k=5 34.7% · k=10 38.1%)
+    <br><br><b style="color:var(--ink)">ลองภาพของคุณเอง</b><br>
+    ปุ่มนี้รันโมเดลในเบราว์เซอร์ของคุณเอง — <b style="color:var(--ink)">ภาพไม่ถูกส่งไปไหนทั้งสิ้น</b><br>
+    ใช้โมเดลย่อขนาด int8 ซึ่งให้ feature ใกล้เคียงของจริงมาก (cosine 0.994–0.996 เทียบ PyTorch)
+    แต่ไม่เท่ากันเป๊ะ จึงไม่ใช่ตัวเลขที่ใช้ในรายงาน<br>
+    ภาพของคุณจะถูกเทียบกับ <b style="color:var(--ink)">ภาพตัวอย่างที่คุณเลือกไว้ด้านบน</b>
+    ดังนั้นเปลี่ยน k หรือเปลี่ยนภาพตัวอย่างแล้วผลจะเปลี่ยนด้วย
+
     <br><br><b style="color:var(--ink)">เรื่องกลุ่มสปีชีส์</b><br>
     คลิปวิดีโอที่ใช้ปรับโมเดล C มี 6 สปีชีส์นี้จริง (สุนัข กวาง กระรอก จิ้งจอก แรคคูน บ็อบแคท)
     ส่วนกระต่ายกับแมวมีแค่ <b style="color:var(--ink)">ญาติในสกุลเดียวกัน</b> (กระต่ายป่า/แมวป่า)
@@ -387,6 +404,22 @@ dialog::backdrop{background:#000b}
 
 <dialog id="dlg"></dialog>
 <dialog id="pick"></dialog>
+<dialog id="up">
+  <h3 style="margin:0 0 4px">ลองภาพของคุณเอง</h3>
+  <p class="note" style="margin:0 0 12px">
+    เลือกรูปสัตว์ แล้วระบบจะเทียบกับภาพตัวอย่างที่คุณเลือกไว้ด้านบน —
+    คำนวณในเครื่องคุณทั้งหมด <b style="color:var(--ink)">ไม่มีการอัปโหลดไปไหน</b><br>
+    ครั้งแรกต้องโหลดโมเดล ~22 MB · ใช้โมเดลย่อ (int8) ผลจึงอาจต่างจากตารางเล็กน้อย
+  </p>
+  <input type="file" id="upfile" accept="image/*"
+         style="color:var(--dim);margin-bottom:12px">
+  <div id="upstat" class="note"></div>
+  <div id="upres" style="margin-top:12px"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px">
+    <button id="upclose">ปิด</button>
+  </div>
+</dialog>
+<script src="ort/ort.wasm.min.js"></script>
 
 <script>
 const MODELS = __MODELS__;
@@ -600,6 +633,79 @@ const allIR     = () => allOf(true);
 
 function note(h){ document.getElementById("refnote").innerHTML=h; }
 
+// ---- upload mode -----------------------------------------------------
+// The backbone runs here, in the page, through onnxruntime-web. Everything it
+// needs is one of this artifact's own files, because the page may not fetch
+// from another host; and the 22 MB graph is only fetched when someone uses
+// the feature.
+const SESS = {};
+const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
+
+function upnote(h){ document.getElementById("upstat").innerHTML = h; }
+
+async function session(m){
+  if (SESS[m]) return SESS[m];
+  if (!(D.onnx || []).includes(m))
+    throw new Error(`โมเดล ${m} ยังไม่มีไฟล์สำหรับโหมดนี้ (มีเฉพาะ `
+                    + `${(D.onnx||[]).join(", ") || "ไม่มีเลย"})`);
+  upnote(`กำลังโหลดโมเดล ${m} (~22 MB) ครั้งแรกครั้งเดียว ...`);
+  ort.env.wasm.wasmPaths = "ort/";
+  ort.env.wasm.numThreads = 1;          // no cross-origin isolation here
+  // Served as .txt because this host serves no .onnx extension; the
+  // bytes are identical and ORT is handed them as a Uint8Array, so the
+  // content type never matters.
+  const buf = new Uint8Array(await (await fetch(`model_${m}.int8.onnx.txt`)).arrayBuffer());
+  SESS[m] = await ort.InferenceSession.create(buf,
+                                              {executionProviders:["wasm"]});
+  return SESS[m];
+}
+
+// person 4's transform: squash to 224x224 -- no crop -- then ImageNet stats.
+function toTensor(img){
+  const c = document.createElement("canvas");
+  c.width = 224; c.height = 224;
+  c.getContext("2d").drawImage(img, 0, 0, 224, 224);
+  const px = c.getContext("2d").getImageData(0, 0, 224, 224).data;
+  const out = new Float32Array(3 * 224 * 224);
+  for (let i = 0, n = 224 * 224; i < n; i++)
+    for (let ch = 0; ch < 3; ch++)
+      out[ch * n + i] = (px[i * 4 + ch] / 255 - MEAN[ch]) / STD[ch];
+  return new ort.Tensor("float32", out, [1, 3, 224, 224]);
+}
+
+async function classifyUpload(file){
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+  let s;
+  try { s = await session(model); }
+  catch (e) { upnote(`<b style="color:var(--bad)">${e.message}</b>`); return; }
+  upnote("กำลังคำนวณ ...");
+  const t0 = performance.now();
+  const out = await s.run({image: toTensor(img)});
+  const v = Float32Array.from(out[Object.keys(out)[0]].data);
+  let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1;
+  for (let i = 0; i < v.length; i++) v[i] /= n;
+
+  const cs = active();
+  const scored = cs.map(c => ({c, s: cosDot(v, proto(c), D.dim)}))
+                   .sort((a, b) => b.s - a.s);
+  upnote(`เสร็จใน ${Math.round(performance.now() - t0)} ms · `
+         + `เทียบกับภาพตัวอย่างที่เลือกไว้ (${kLabel()}, โมเดล ${model})`);
+  const th = c => D.thai[D.classes.indexOf(c)];
+  document.getElementById("upres").innerHTML =
+    `<div class="row" style="align-items:flex-start;gap:16px">`
+    + `<img src="${url}" style="width:190px;border-radius:10px">`
+    + `<table style="flex:1;min-width:220px"><tbody>`
+    + scored.slice(0, 5).map((r, i) =>
+        `<tr><td>${i ? "" : "<b>"}${th(r.c)}${i ? "" : "</b>"} `
+        + `<span class="note">${r.c}</span></td>`
+        + `<td class="n">${r.s.toFixed(3)}</td>`
+        + `<td style="width:45%"><div class="bar"><i style="width:`
+        + `${Math.max(0, Math.min(100, r.s * 100))}%"></i></div></td></tr>`).join("")
+    + `</tbody></table></div>`;
+}
+
 fetch("data.json").then(r=>{
   if(!r.ok) throw new Error("HTTP "+r.status);
   return r.json();
@@ -637,6 +743,19 @@ fetch("data.json").then(r=>{
   document.getElementById("shuffle").onclick=shuffle;
   document.getElementById("allcolour").onclick=allColour;
   document.getElementById("allir").onclick=allIR;
+  const up=document.getElementById("up");
+  document.getElementById("tryown").onclick=()=>{
+    document.getElementById("upres").innerHTML="";
+    upnote(typeof ort === "undefined"
+      ? `<b style="color:var(--bad)">โหลด onnxruntime ไม่สำเร็จ</b> — โหมดนี้ใช้ไม่ได้`
+      : `โมเดลที่จะใช้: <b style="color:var(--ink)">${model}</b> `
+        + `(สลับได้ที่ปุ่มโมเดลด้านบนก่อนเลือกไฟล์)`);
+    up.showModal();
+  };
+  document.getElementById("upclose").onclick=()=>up.close();
+  document.getElementById("upfile").onchange=e=>{
+    if(e.target.files && e.target.files[0]) classifyUpload(e.target.files[0]);
+  };
   document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{
     filt=b.dataset.f;
     document.querySelectorAll("[data-f]").forEach(x=>x.className="");
