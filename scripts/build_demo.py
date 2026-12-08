@@ -32,6 +32,17 @@ TILE_W, TILE_H = 256, 192          # 4:3, matching the camera-trap aspect
 COLS = 8                           # references on row 0, queries below
 QUALITY = 72
 
+# Which classes the MammalNet fine-tuning video actually held (CLAUDE.md
+# section 5). "relative" means the video had only a genus stand-in: hare for
+# rabbit, wild cats for cat -- and those are the two classes fine-tuning hurt
+# most, so they are shown as their own group rather than folded into "seen".
+GROUP = {
+    "dog": "seen", "deer": "seen", "squirrel": "seen",
+    "fox": "seen", "raccoon": "seen", "bobcat": "seen",
+    "rabbit": "proxy", "cat": "proxy",
+    "coyote": "unseen", "opossum": "unseen", "skunk": "unseen",
+}
+
 THAI = {
     "bobcat": "แมวป่าบ็อบแคท", "cat": "แมวบ้าน", "coyote": "หมาป่าโคโยตี",
     "deer": "กวาง", "dog": "สุนัข", "fox": "จิ้งจอก", "opossum": "พอสซัม",
@@ -204,6 +215,7 @@ def main():
         ))
 
     data = dict(classes=classes, thai=[THAI.get(c, c) for c in classes],
+                group=[GROUP.get(c, "unseen") for c in classes],
                 cols=COLS, tile=[TILE_W, TILE_H], n_ref=N_REF, n_qry=N_QRY,
                 dim=int(models[0][1].shape[1]),
                 model_names=[n for n, _ in models], feats=feats, items=items)
@@ -300,6 +312,10 @@ dialog::backdrop{background:#000b}
         <div class="row" id="ks" style="margin-top:6px"></div>
       </div>
       <div>
+        <div class="lbl">สปีชีส์ที่ให้ทาย</div>
+        <div class="row" id="grp" style="margin-top:6px"></div>
+      </div>
+      <div>
         <div class="lbl">ภาพตัวอย่าง</div>
         <div class="row" style="margin-top:6px">
           <button id="shuffle">สุ่มใหม่</button>
@@ -348,6 +364,13 @@ dialog::backdrop{background:#000b}
     นี่คือเหตุผลที่รายงานต้องเฉลี่ยหลายรอบ ไม่ใช่เลือกภาพสวย ๆ ใบเดียว<br>
     แล้วลองเพิ่ม <b style="color:var(--ink)">k</b> เป็น 5 — ความแม่นขึ้นและแกว่งน้อยลง เพราะ prototype
     เฉลี่ยจากหลายใบ (ในรายงาน k=1 ได้ 19.1% ± 3.1 · k=5 ได้ 24.4% ± 2.6)
+    <br><br><b style="color:var(--ink)">เรื่องกลุ่มสปีชีส์</b><br>
+    คลิปวิดีโอที่ใช้ปรับโมเดล C มี 6 สปีชีส์นี้จริง (สุนัข กวาง กระรอก จิ้งจอก แรคคูน บ็อบแคท)
+    ส่วนกระต่ายกับแมวมีแค่ <b style="color:var(--ink)">ญาติในสกุลเดียวกัน</b> (กระต่ายป่า/แมวป่า)
+    และโคโยตี พอสซัม สกั๊งค์ <b style="color:var(--ink)">ไม่มีในคลิปเลย</b><br>
+    เราวัดแล้วว่า C ดีขึ้นบนกลุ่ม “อยู่ในวิดีโอ” และ <b style="color:var(--ink)">แย่ลงบนกลุ่มตัวแทนใกล้เคียง</b> —
+    ส่วนสภาพแวดล้อม (กลางวัน/กลางคืน · ใกล้/ไกล · กล้องไหน) <b style="color:var(--ink)">ไม่ต่างกันเลย</b>
+    เมื่อเทียบในสปีชีส์เดียวกัน จุดแข็งของ C จึงเป็นเรื่อง <b style="color:var(--ink)">ข้อมูลที่ใช้ฝึก</b> ไม่ใช่สภาพการใช้งาน
     <button id="about" style="margin-top:10px">เกี่ยวกับโมเดล</button>
   </div>
 </div>
@@ -358,7 +381,20 @@ dialog::backdrop{background:#000b}
 <script>
 const MODELS = __MODELS__;
 const KS = [1, 2, 3, 5, 8];
-let D=null, F={}, sel={}, model=MODELS[0], filt="all", K=1, openCls=null;
+const GROUPS = [
+  ["all",    "ทั้งหมด",        "ทั้ง 11 สปีชีส์"],
+  ["seen",   "อยู่ในวิดีโอ",   "6 สปีชีส์ที่คลิปฝึกมีจริง"],
+  ["proxy",  "ตัวแทนใกล้เคียง", "กระต่าย/แมว ที่คลิปมีแค่ญาติในสกุลเดียวกัน"],
+  ["unseen", "ไม่อยู่ในวิดีโอ", "3 สปีชีส์ที่คลิปไม่มีเลย"],
+];
+let D=null, F={}, sel={}, model=MODELS[0], filt="all", K=1, openCls=null, grp="all";
+
+// The classes currently in play. Restricting them changes the task, so the
+// chance level below is recomputed from this, never left at 1/11.
+function active(){
+  return grp==="all" ? D.classes
+       : D.classes.filter((c,i)=>D.group[i]===grp);
+}
 
 const cosDot=(a,b,d)=>{let s=0;for(let i=0;i<d;i++)s+=a[i]*b[i];return s;};
 
@@ -397,17 +433,18 @@ function proto(cls){
 }
 
 function classify(){
-  const d=D.dim, protos=D.classes.map(proto);
+  const d=D.dim, cs=active(), protos=cs.map(proto);
+  const qs=D.queries.filter(q=>cs.includes(q.cls));
   let ok=0; const res=[];
-  for(const q of D.queries){
+  for(const q of qs){
     const v=vec(q.i);
     let best=0,bs=-2;
     for(let m=0;m<protos.length;m++){const s=cosDot(v,protos[m],d);if(s>bs){bs=s;best=m;}}
-    const pred=D.classes[best], good=pred===q.cls;
+    const pred=cs[best], good=pred===q.cls;
     if(good)ok++;
     res.push({...q,pred,good});
   }
-  return {res, acc:100*ok/D.queries.length, ok};
+  return {res, acc:qs.length?100*ok/qs.length:0, ok, n:qs.length, nc:cs.length};
 }
 
 function kLabel(){
@@ -416,17 +453,22 @@ function kLabel(){
 }
 
 function render(){
-  const {res,acc,ok}=classify();
+  const {res,acc,ok,n,nc}=classify();
+  const cs=active();
   document.getElementById("acc").textContent=acc.toFixed(1);
   document.getElementById("accsub").textContent=
-    `${kLabel()} · ถูก ${ok} จาก ${D.queries.length} ภาพ · สุ่มได้ 9.1%`;
+    `${kLabel()} · ${nc} สปีชีส์ · ถูก ${ok} จาก ${n} ภาพ · สุ่มได้ ${(100/nc).toFixed(1)}%`;
   document.querySelectorAll("[data-k]").forEach(b=>{
     b.className = (+b.dataset.k===K) ? "on" : "";
+  });
+  document.querySelectorAll("[data-g]").forEach(b=>{
+    b.className = (b.dataset.g===grp) ? "on" : "";
   });
 
   const refs=document.getElementById("refs");
   refs.innerHTML="";
-  D.classes.forEach((c,ci)=>{
+  cs.forEach(c=>{
+    const ci=D.classes.indexOf(c);
     const ks=sel[c], it=D.items[idxOf(c,ks[0])];
     const el=document.createElement("div");
     el.className="sp";
@@ -459,12 +501,13 @@ function render(){
 
   const tb=document.querySelector("#per tbody");
   tb.innerHTML="";
-  D.classes.forEach((c,ci)=>{
-    const g=res.filter(r=>r.cls===c), n=g.filter(r=>r.good).length;
-    const p=100*n/g.length;
+  cs.forEach(c=>{
+    const ci=D.classes.indexOf(c);
+    const g=res.filter(r=>r.cls===c), nk=g.filter(r=>r.good).length;
+    const p=g.length?100*nk/g.length:0;
     tb.insertAdjacentHTML("beforeend",
       `<tr><td>${D.thai[ci]} <span class="note">${c}</span></td>`
-      +`<td class="n">${n}/${g.length}</td>`
+      +`<td class="n">${nk}/${g.length}</td>`
       +`<td style="width:45%"><div class="bar"><i style="width:${p}%"></i></div></td></tr>`);
   });
 }
@@ -554,6 +597,13 @@ fetch("data.json").then(r=>{
     b.textContent=m; b.className=m===model?"on":"";
     b.onclick=()=>{model=m;[...mb.children].forEach(x=>x.className="");b.className="on";render();};
     mb.appendChild(b);
+  });
+  const gb=document.getElementById("grp");
+  GROUPS.filter(g=>g[0]==="all"||D.group.includes(g[0])).forEach(g=>{
+    const b=document.createElement("button");
+    b.textContent=g[1]; b.dataset.g=g[0]; b.title=g[2];
+    b.onclick=()=>{grp=g[0];note("");render();};
+    gb.appendChild(b);
   });
   const kb=document.getElementById("ks");
   KS.filter(k=>k<=D.n_ref).forEach(k=>{
