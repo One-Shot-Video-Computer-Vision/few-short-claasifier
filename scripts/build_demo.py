@@ -29,8 +29,7 @@ import numpy as np
 from PIL import Image
 
 TILE_W, TILE_H = 256, 192          # 4:3, matching the camera-trap aspect
-COLS = 8                           # 8 references on row 0, 24 queries below
-N_REF, N_QRY = 8, 24
+COLS = 8                           # references on row 0, queries below
 QUALITY = 72
 
 THAI = {
@@ -53,6 +52,31 @@ def load_rows(manifest, image_root):
     return rows
 
 
+def load_rows_p4(run, image_root):
+    """person 4's runs/<run>/images.csv, in its own row order.
+
+    Their feature files carry image_ids and load_feats() refuses a mismatch, so
+    this order is the one their features are in. Columns are renamed to the
+    names the rest of this script uses, and their own ir / near flags are used
+    rather than ours -- the demo should show their pipeline, not a hybrid.
+    """
+    out = []
+    for r in csv.DictReader(open(os.path.join("runs", run, "images.csv"),
+                                 encoding="utf-8")):
+        p = os.path.join(image_root, r["file_name"])
+        if not os.path.exists(p):
+            continue
+        out.append(dict(
+            image_id=r["image_id"], species=r["label"], path=p,
+            location=r.get("location", ""),
+            split=("reference_candidate" if r["support"] == "True"
+                   else "query" if r["test_candidate"] == "True" else "other"),
+            _ir="1" if r["ir"] == "True" else "0",
+            _size=("near" if r["near"] == "True" else "far"),
+        ))
+    return out
+
+
 def flags(path, col):
     if not os.path.exists(path):
         return {}
@@ -70,13 +94,31 @@ def main():
     ap.add_argument("--size-flags", default="outputs/testset/size_flags.csv")
     ap.add_argument("--out", default="demo")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--p4-run", default=None,
+                    help="build from person 4's canonical pipeline instead: "
+                         "runs/<RUN>/images.csv, their images and their flags. "
+                         "CLAUDE.md section 12 makes src/ the pipeline of "
+                         "record, so this is the mode to use for anything the "
+                         "report quotes.")
+    ap.add_argument("--n-ref", type=int, default=8)
+    ap.add_argument("--n-qry", type=int, default=24)
     a = ap.parse_args()
 
-    rows = load_rows(a.manifest, a.image_root)
+    global N_REF, N_QRY
+    N_REF, N_QRY = a.n_ref, a.n_qry
+
+    if a.p4_run:
+        root = a.image_root if a.image_root != "data/cct_images" else "data/images"
+        rows = load_rows_p4(a.p4_run, root)
+        ir = {r["image_id"]: r["_ir"] for r in rows}
+        size = {r["image_id"]: r["_size"] for r in rows}
+        print("person 4 pipeline, run %r: %d images on disk" % (a.p4_run, len(rows)))
+    else:
+        rows = load_rows(a.manifest, a.image_root)
+        ir = flags(a.ir_flags, "ir")
+        size = flags(a.size_flags, "size")
+        print("%d images on disk" % len(rows))
     index = {r["image_id"]: i for i, r in enumerate(rows)}
-    ir = flags(a.ir_flags, "ir")
-    size = flags(a.size_flags, "size")
-    print("%d images on disk" % len(rows))
 
     models = []
     for spec in a.models:
@@ -120,6 +162,8 @@ def main():
     # ---- sprite sheets ---------------------------------------------------
     os.makedirs(os.path.join(a.out, "sprites"), exist_ok=True)
     rows_per = 1 + -(-N_QRY // COLS)                      # 1 ref row + query rows
+    if N_REF > COLS:
+        sys.exit("--n-ref must not exceed %d, the sprite's column count" % COLS)
     sheet_px = (COLS * TILE_W, rows_per * TILE_H)
     order = []                                            # global tile order
     for c in classes:

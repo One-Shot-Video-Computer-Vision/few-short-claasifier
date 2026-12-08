@@ -1,10 +1,34 @@
 # Findings, ready for the report and slides
 
-Every number here is measured. Sources: `scripts/run_eval.py` (one-shot, 3,300
-queries, 326 references, 200 random reference draws) and
-`scripts/find_edge.py` (the same draws for both models, so reference-choice
-noise cancels). Full logs in `ablations.md`; the predictions were written down
-before the measurement in `predictions.md`.
+## 0. Which pipeline these numbers come from
+
+The project has **two** one-shot implementations, and the report quotes one.
+
+| | **of record** | cross-check |
+|---|---|---|
+| code | **`src/` (person 4)** | `cvdora/` + `scripts/run_eval.py` |
+| test images | 3,337; 550 queries per episode | 3,300 queries, 326 references |
+| transform | `Resize((224,224))` | `Resize(256)` + `CenterCrop(224)` |
+| prototype | `l2n(mean(l2n(f)))` | **the same formula** |
+| experiments | E1 k=1, E2 k=5/10, **E3 day/night 2x2**, **E4 near/far 2x2**, L2N and CL2N | overall plus per-slice paired draws |
+| model A, k=1 | **20.5% +/- 4.0** | 19.1% +/- 3.1 |
+
+**`src/` is the pipeline of record** (CLAUDE.md section 12), it is person 4's
+Task 3 deliverable, and its harness already had slots named `C` and `D` waiting
+for our two checkpoints. It is also the more complete of the two: its E3 and E4
+crossed the reference's condition with the query's, on a class list restricted
+to the classes that carry both -- the design this document's section 4 arrives
+at independently.
+
+The two pipelines **agree on model A within noise** (20.5 +/- 4.0 against
+19.1 +/- 3.1, on test sets sharing only 303 images), which is the useful thing
+a second implementation buys. Where a number below says *cross-check*, it comes
+from `cvdora/`; every headline number should be the `src/` one.
+
+Full logs in `ablations.md`; the predictions were written down before the
+measurement in `predictions.md`.
+
+---
 
 ---
 
@@ -25,6 +49,10 @@ stop a species effect being reported as an environment effect.
 ---
 
 ## 2. The headline table
+
+*Cross-check pipeline (`cvdora/`). The `src/` numbers for C and A' replace these
+as the headline once that run is in; model A differs by 1.4 pp between the two,
+within either one's error bar.*
 
 | model | one-shot k=1 | 5-shot k=5 |
 |---|---|---|
