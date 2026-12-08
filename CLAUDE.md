@@ -1745,11 +1745,52 @@ direction. Only the k-NN macro has tracked usefulness every time.
 ### `--grayscale_prob` added to DoRA too, 8 Dec 2026
 
 DoRA's `main.py` line 489 has the identical `transforms.RandomGrayscale(p=0.2)`
-inside its own near-copy of `DataAugmentationDINO`, so `scripts/patch_dora.py`
-now makes the same three edits (signature, call site, transform) plus the flag.
-`RandomGrayscale` takes ONE decision per call, so all 8 frames of a window
-convert together, which is what a video wants; and since upstream already calls
-it on the same tensors, changing only the probability adds no runtime risk.
+inside its own near-copy of `DataAugmentationDINO`, so the first version of this
+patch simply raised that probability, exactly as `patch_dino.py` does, on the
+reasoning that "`RandomGrayscale` takes ONE decision per call, so all 8 frames
+of a window convert together, which is what a video wants".
+
+**That reasoning was wrong, and it would have quietly spoiled the run.** DoRA
+does not apply `global_transfo1` to a video tensor; `__call__` applies it inside
+
+```python
+for cnt in range(num_frame):
+    global_1[cnt,:] = self.global_transfo1(gc_frame1[cnt,:])
+```
+
+so the transform is called **once per frame** and makes **a fresh greyscale
+decision for each of the 8 frames**. At p=0.6 a window would therefore flicker
+between colour and grey from frame to frame -- about 4.8 of 8 frames converted,
+independently chosen. DINO is immune to this because each of its crops is a
+single image, so one decision covers the whole crop; DoRA is the opposite case,
+because it **tracks objects across the frames of a window** with [CLS]
+attention. That is the same property for which section 11.7 drops windows that
+straddle a scene cut: an abrupt appearance change between consecutive frames is
+precisely what breaks the tracking. Raising a per-frame probability would have
+been a worse version of the problem the cut filter exists to remove.
+
+**So the flag is per window, not per frame.** `patch_dora.py` now stores
+`self.grayscale_prob` and converts the whole clip once in `__call__`, before the
+per-frame loop, using the ITU-R 601 luma weights on the `(C, T, H, W)` tensor
+`init_aug` returns:
+
+```python
+if self.grayscale_prob > 0 and torch.rand(1).item() < self.grayscale_prob:
+    _w = frames.new_tensor([0.299, 0.587, 0.114]).view(3, 1, 1, 1)
+    frames = (frames * _w).sum(0, keepdim=True).expand_as(frames).contiguous()
+```
+
+Upstream's per-frame `RandomGrayscale(p=0.2)` is left exactly as it is, so the
+flag is **additive and its default is 0.0**, which reproduces upstream byte for
+byte -- unlike DINO's version of the flag, whose default is upstream's 0.2.
+`torch.rand` rather than `random.random` because `main.py` does not import
+`random`. Verified by executing the inserted block on a `(3, 8, 32, 32)` tensor:
+at p=0 the three channels differ, at p=1 they are identical, the shape is
+unchanged, and **every frame is treated the same way, so there is no flicker**.
+
+The lesson generalises: *the same transform object means the same behaviour* is
+false as soon as one codebase calls it per frame and the other per image. Check
+the call site, not the transform.
 
 **This is the experiment with the best remaining chance of C > A, and it is the
 only one that would answer the research question**, since C is DoRA and a DINO

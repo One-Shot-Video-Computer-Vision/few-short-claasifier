@@ -42,31 +42,49 @@ NEW_ARGS = '''    # ---- added by scripts/patch_dora.py (capstone fine-tuning) -
              'from, keeping epoch 0 and a fresh optimizer. For stage 2 of a '
              'head-warmup run; --pretrained_weights would discard the head and '
              'auto-resume would also restore the finished schedules.')
-    parser.add_argument('--grayscale_prob', default=0.2, type=float,
-        help='Probability a crop is converted to greyscale. Upstream 0.2 is '
-             "DINO's ImageNet value, where nearly every image is colour. Our "
-             'camera-trap test set is 61.8%% infrared greyscale in the query '
-             'split and 66.4%% in validation (measured 8 Dec 2026), and with '
-             'the reference pool 49.7%% greyscale, half of all '
-             'reference-to-query comparisons cross the colour boundary -- '
-             'while MammalNet is colour YouTube footage. Unlike '
-             '--freeze_blocks and --init_from, which limit damage and so have '
-             'model A as their ceiling, this adds an invariance the task needs '
-             'and has no such ceiling. Measured on DINO: +2.2 pp at the peak. '
-             '0.2 is upstream behaviour.')
+    parser.add_argument('--grayscale_prob', default=0.0, type=float,
+        help='Probability that a WHOLE WINDOW is converted to greyscale, '
+             'decided once before the per-frame loop. This is EXTRA, on top '
+             "of upstream's per-frame RandomGrayscale(p=0.2), which is left "
+             'untouched -- so 0 reproduces upstream exactly, and 0 is the '
+             'default for that reason. It has to be per window: a per-frame '
+             'decision at a high probability flickers between colour and grey '
+             'inside one window and breaks the object tracking DoRA depends '
+             'on. Why at all: the camera-trap queries are 61.8%% infrared and '
+             'validation 66.4%% (measured 8 Dec 2026) against colour YouTube '
+             'footage, and with the reference pool 49.7%% greyscale, half of '
+             'all reference-to-query comparisons cross the colour boundary. '
+             'Unlike --freeze_blocks and --init_from, which limit damage and '
+             'so have model A as their ceiling, this adds an invariance the '
+             'task needs. Worth +2.2 pp at the peak on DINO.')
     # ---------------------------------------------------------------
     return parser'''
 
-# Three edits that carry --grayscale_prob through to the transform. DoRA's
-# DataAugmentationDINO is a near-copy of DINO's, so these mirror
-# scripts/patch_dino.py. Unlike the edits below they are multi-line plain
-# replacements, so they go through conv() for CRLF (CLAUDE.md section 11.8).
+# Three edits that carry --grayscale_prob through to the transform. Unlike the
+# edits below they are multi-line plain replacements, so they go through conv()
+# for CRLF (CLAUDE.md section 11.8).
+#
+# This does NOT mirror scripts/patch_dino.py, and the difference matters.
+# DINO's RandomGrayscale sits in a transform applied to one image, so one
+# decision covers the whole crop. DoRA's `global_transfo1` is applied inside a
+# `for cnt in range(num_frame)` loop in `__call__`, so the SAME transform makes
+# **a fresh decision for every one of the 8 frames**. Raising the probability
+# there would make colour flicker frame to frame inside a single window, which
+# is the one thing DoRA cannot absorb: it tracks objects across the frames of
+# a window with [CLS] attention, which is also why windows straddling a scene
+# cut are dropped. So the probability is applied ONCE PER WINDOW, before the
+# per-frame loop, and upstream's per-frame p=0.2 is left exactly as it is --
+# meaning `--grayscale_prob 0` reproduces upstream byte for byte.
 OLD_GSIG = """class DataAugmentationDINO(object):
     def __init__(self, global_crops_scale, local_crops_scale, local_crops_number):"""
 
 NEW_GSIG = """class DataAugmentationDINO(object):
     def __init__(self, global_crops_scale, local_crops_scale, local_crops_number,
-                 grayscale_prob=0.2):"""
+                 grayscale_prob=0.0):
+        # ---- patched by scripts/patch_dora.py ----
+        # Applied once per window in __call__, never per frame; see there.
+        self.grayscale_prob = grayscale_prob
+        # ------------------------------------------"""
 
 OLD_GCALL = """    transform = DataAugmentationDINO(
         args.global_crops_scale,
@@ -81,15 +99,26 @@ NEW_GCALL = """    transform = DataAugmentationDINO(
         args.grayscale_prob,
     )"""
 
-OLD_GRAY = """            transforms.RandomGrayscale(p=0.2),"""
+OLD_GRAY = """        # an aggresive cropping before DINO crops
+        frames = self.init_aug(image)"""
 
-NEW_GRAY = """            # ---- patched by scripts/patch_dora.py ----
-            # 0.2 upstream, which is DINO's ImageNet value. The camera-trap
-            # queries are 61.8% infrared greyscale, so --grayscale_prob 0.6
-            # matches the fine-tuning distribution to the test distribution.
-            # RandomGrayscale makes ONE decision per call, so all 8 frames of
-            # a window are converted together, which is what a video wants.
-            transforms.RandomGrayscale(p=grayscale_prob),"""
+NEW_GRAY = """        # an aggresive cropping before DINO crops
+        frames = self.init_aug(image)
+
+        # ---- patched by scripts/patch_dora.py ----
+        # Whole-window greyscale, decided once, BEFORE the per-frame loop below.
+        # The camera-trap queries are 61.8% infrared and validation 66.4%, while
+        # MammalNet is colour YouTube footage, so at upstream's per-frame p=0.2
+        # the run never learns the colour invariance that half of all
+        # reference-to-query comparisons need. It has to be once per window: a
+        # per-frame decision would flicker between colour and grey inside one
+        # window and break the object tracking DoRA depends on.
+        # frames is (C, T, H, W) here, so the channel dim is 0, and these are
+        # the ITU-R 601 luma weights torchvision's own Grayscale uses.
+        if self.grayscale_prob > 0 and torch.rand(1).item() < self.grayscale_prob:
+            _w = frames.new_tensor([0.299, 0.587, 0.114]).view(3, 1, 1, 1)
+            frames = (frames * _w).sum(0, keepdim=True).expand_as(frames).contiguous()
+        # ------------------------------------------"""
 
 NEW_DATASET = '''    # ---- patched by scripts/patch_dora.py ----
     # A directory of clips (our MammalNet data) uses MammalNetClipDataset;
@@ -233,10 +262,10 @@ def main():
     # which mentions grayscale_prob, so a bare name test is already false here
     # and silently skips all three edits -- leaving a flag that parses and does
     # nothing, which is the worst possible failure for an experiment.
-    if "p=grayscale_prob" not in src:
+    if "self.grayscale_prob" not in src:
         for _old, _new, _label in ((OLD_GSIG, NEW_GSIG, "aug signature"),
                                    (OLD_GCALL, NEW_GCALL, "aug call site"),
-                                   (OLD_GRAY, NEW_GRAY, "grayscale transform")):
+                                   (OLD_GRAY, NEW_GRAY, "per-window greyscale")):
             _o = conv(_old)
             if src.count(_o) != 1:
                 sys.exit(f"anchor for {_label} found {src.count(_o)} times, "
