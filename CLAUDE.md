@@ -2360,3 +2360,64 @@ Across-camera standard deviation: A 8.9, and C runs 9.0, 9.2, 9.1, 9.0, 8.9,
 not reduce the dependence on the camera, at any training budget. The prediction
 that "a model with A's mean and a smaller spread is the better one to deploy"
 remains the right thing to want and this model does not deliver it.
+
+### The controlled environment test, 9 Dec 2026: no environment favours C
+
+Pete stopped a claim that was about to be made wrongly. The reported
+"C is +0.70 pp on colour images, 74% of draws" is not an environment result,
+because **in Caltech Camera Traps the modality is nearly determined by the
+species**: squirrel is 1.3% infrared and dog 3.7%, while raccoon is 99.7% and
+opossum 98.7%. The species that gain from fine-tuning are the colour-heavy
+ones, so "better on colour" largely restates "better on squirrel and dog".
+His instruction: a strength must be an environment -- lighting, distance,
+camera -- never a species or a species list.
+
+`find_edge.py --classes` was added for this, and the axis re-measured on the
+five species carrying **both** modalities in quantity: bobcat, cat, coyote,
+deer, rabbit -- which is exactly the list section 5 nominated for the day/night
+analysis before any of this existed. 1,500 queries, 150 references, same 200
+paired draws.
+
+**C_ep1 minus A, species controlled:**
+
+| environment | k=1 | won | k=5 | won |
+|---|---|---|---|---|
+| colour | +0.05 | 54% | +0.32 | 60% |
+| infrared | -0.10 | 41% | +0.22 | 55% |
+| near | -0.16 | 42% | +0.78 | 58% |
+| far | +0.14 | 45% | +0.26 | 49% |
+| mid | -0.08 | 42% | -0.52 | 38% |
+| **all** | **-0.04** | **48%** | **+0.26** | **58%** |
+
+**Every slice is inside the noise and they all move together.** The
+colour-minus-infrared gap falls from **0.75 pp uncontrolled to 0.15 pp
+controlled, so 93% of it was the species confound.** C_ep2 and C_ep3 are
+negative on nearly every environment slice, so it is not a question of picking
+a better checkpoint.
+
+**The claim this licenses, and the one it forbids.** Forbidden: "C is better in
+daylight", "C is better on close animals", "C is more stable across cameras"
+(H3 was already falsified on all ten checkpoints and is now falsified again
+with species controlled). Licensed: **C is better on the species the
+fine-tuning video contained and worse on species it only approximated by
+genus** -- a statement about assembling the video corpus, not about operating
+the system.
+
+**A' is the model whose result survives this test, as a clean loss.** On the
+same five species it is **-0.58 +/- 0.43 at k=5 and wins 6% of 200 draws**,
+negative on every environment slice: colour -0.65 (10%), infrared -0.53 (13%),
+near -1.04 (7%). So **the image objective hurts uniformly in every environment
+while the video objective is neutral**, and that contrast needs no species
+control at all -- it is the project's most robust comparison.
+
+**Within the five, deer is the class that keeps gaining** (+3.15 pp at k=5 for
+C_ep1, 80% of draws; +3.52 for C_ep2; +3.77 for C_ep3). Deer is in the video,
+and this time the class was reached by the environment test rather than by
+hunting for a maximum, which is why it is quotable as an illustration.
+
+**The general lesson, worth stating in the report.** The uncontrolled analysis
+found a 0.70 pp "lighting effect" that was 93% an artefact of which species
+happen to be photographed at night. Every axis of this test set -- day/night,
+near/far, and camera, since cameras are sited per habitat -- is confounded with
+species the same way. Section 5 warned about this for day/night before the
+project started and the warning was nearly ignored once a number looked good.

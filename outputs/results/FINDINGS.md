@@ -11,8 +11,16 @@ before the measurement in `predictions.md`.
 ## 1. The answer, in one line
 
 **Fine-tuning DoRA on unlabelled wildlife video does not make one-shot
-camera-trap recognition better overall, but it makes it reliably better in a
-specific, predictable condition: colour images of species the video contained.**
+camera-trap recognition better overall, and no deployment environment favours
+it. What it does, measurably and monotonically, is specialise the model toward
+the species the video contained and away from everything else.**
+
+So the honest answer to "when is our model more accurate?" is **not** a
+condition a user could deploy into -- not daylight, not distance, not a kind of
+camera. It is a property of **which species the fine-tuning video held**, which
+is advice about building the training set, not about operating the system.
+Section 4 is the test that establishes this, and it was run specifically to
+stop a species effect being reported as an environment effect.
 
 ---
 
@@ -33,7 +41,7 @@ the conditional result in section 3, and the comparison with A' in section 5.
 
 ---
 
-## 3. Where C is better: the conditional result
+## 3. Where C is better: by species, and the colour effect is a confound
 
 Paired against A on the same draws. `diff` is C minus A in percentage points;
 `won` is the fraction of 200 draws in which C came out ahead.
@@ -48,20 +56,63 @@ Paired against A on the same draws. `diff` is C minus A in percentage points;
 | infrared images | 2,046 | 18.0 | 18.0 | -0.05 | 45% |
 | **genus-proxy species** (rabbit, cat) | 600 | 9.1 | 8.4 | **-0.73** | **20%** |
 
-**Both orderings follow from the fine-tuning data, and both were predicted
-before measurement.**
+**The species ordering is real: seen +0.61 > unseen +0.13 > proxy -0.73.**
+The video contained dog, deer, squirrel, fox, raccoon and bobcat. Model A saw
+no video at all, so A's split between those groups is pure class difficulty and
+any change is the treatment effect. The effect is ordered by how much video
+each group got.
 
-- **colour +0.70, infrared -0.05.** MammalNet is colour YouTube footage. C
-  improved on the 38% of queries that match that and gained nothing at all on
-  the 62% that are infrared. The benefit is confined to the matching modality.
-- **seen +0.61 > unseen +0.13 > proxy -0.73.** The video contained dog, deer,
-  squirrel, fox, raccoon and bobcat. Model A saw no video at all, so A's split
-  between those groups is pure class difficulty and any change is the treatment
-  effect. The effect is ordered by how much video each group got.
+**The colour effect in that table is NOT an environment effect -- section 4
+shows it is 93% species confound.** In Caltech Camera Traps the modality is
+nearly determined by the species: squirrel is 1.3% infrared and dog 3.7%,
+while raccoon is 99.7% and opossum 98.7%. The species that gain are the
+colour-heavy ones, so "C is better on colour images" largely restates "C is
+better on squirrel and dog". **Do not report it as a lighting result.**
 
 ---
 
-## 4. The mechanism: specialisation, measured over ten checkpoints
+## 4. The controlled test: no environment favours C
+
+A condition is an *environment* only if it can vary while the species does not.
+So the axes were re-measured on the five species that carry **both** modalities
+in quantity -- bobcat, cat, coyote, deer, rabbit, the same five CLAUDE.md
+section 5 named for this reason before anything was measured
+(`find_edge.py --classes`). 1,500 queries, 150 references, same 200 draws.
+
+**C_ep1 minus A, species controlled:**
+
+| environment | k=1 | won | k=5 | won |
+|---|---|---|---|---|
+| colour (daylight) | +0.05 | 54% | +0.32 | 60% |
+| infrared (night) | -0.10 | 41% | +0.22 | 55% |
+| near (large animal) | -0.16 | 42% | +0.78 | 58% |
+| far (small animal) | +0.14 | 45% | +0.26 | 49% |
+| mid | -0.08 | 42% | -0.52 | 38% |
+| three cameras separately | +0.58, -0.10, -0.57 | 38-44% | +0.93, +0.66, +0.52 | 49-62% |
+| **everything** | **-0.04** | **48%** | **+0.26** | **58%** |
+
+**Every environment slice is inside the noise and they all move together.**
+The colour-minus-infrared difference collapses from 0.75 pp uncontrolled to
+**0.15 pp** controlled, so **93% of the colour advantage was the species
+confound**. Later checkpoints are worse: C_ep2 and C_ep3 are negative on almost
+every environment slice.
+
+**This decides how the project is written up.** There is no deployment
+condition in which this model is more trustworthy: a user cannot be told "use
+it in daylight" or "use it on close animals". What can be told is "it is better
+on the species your fine-tuning video actually contained, and worse on species
+the video only approximated" -- which is advice about assembling the corpus,
+not about operating the detector.
+
+It also demotes the per-class numbers from claims to illustrations. Within
+these five species, deer -- which is in the video -- is the one class that
+keeps gaining: +3.15 pp at k=5 for C_ep1 (80% of draws), +3.52 for C_ep2,
++3.77 for C_ep3. That is the species mechanism showing through on a class
+picked by the environment test rather than by hunting for a maximum.
+
+---
+
+## 5. The mechanism: specialisation, measured over ten checkpoints
 
 The overall score peaks at 600-900 training steps and then declines. **No
 individual condition peaks there.** Measured on all ten checkpoints of the best
@@ -88,7 +139,7 @@ rate".
 
 ---
 
-## 5. The video method beats the image method
+## 6. The video method beats the image method
 
 Same data, same initialisation, same budget, same batch, same precision; only
 the objective differs.
@@ -97,6 +148,13 @@ the objective differs.
 |---|---|---|
 | C (DoRA, video) | 19.4 | 58% |
 | A' (DINO, images) | 18.7 | **12%** |
+
+**A' is the model whose result survives the controlled test, and it survives
+as a clean loss**: on the five dual-modality species it is **-0.58 +/- 0.43 at
+k=5, winning 6% of draws**, and negative on every environment slice -- colour
+-0.65 (10%), infrared -0.53 (13%), near -1.04 (7%). So the image objective
+hurts uniformly in every environment while the video objective is neutral, and
+that contrast depends on no species confound.
 
 A' is **-0.42 +/- 0.37** against A and loses **88% of draws**; its best slice
 is +0.07. So on the real metric, **the video objective helps where the image
@@ -110,9 +168,9 @@ species recognition under domain shift.
 
 ---
 
-## 6. Two findings about method, not about the model
+## 7. Two findings about method, not about the model
 
-**6a. The genus proxy did more damage than anything else.** MammalNet has no
+**7a. The genus proxy did more damage than anything else.** MammalNet has no
 cottontail and no house cat, so `rabbit` was fine-tuned on hare and `cat` on
 wild cats. Those two classes lose **2.0 pp**, four times what the genuinely
 present species gain. **A near-miss label was worse than no label**: the three
@@ -120,7 +178,7 @@ classes with no video at all lose 1.4 pp, the two with a genus stand-in lose
 2.0. Anyone matching a video corpus to a camera-trap class list by genus should
 expect this.
 
-**6b. The checkpoint-selection proxy inverted the sign of the result.** About
+**7b. The checkpoint-selection proxy inverted the sign of the result.** About
 60 checkpoints were ranked with a k-NN probe on held-out cameras, which is
 cheap and needs no reference draws. On that probe **every** C configuration sat
 below A and the project's answer was "no". On the real one-shot metric C is
@@ -130,7 +188,7 @@ Usable for selection; not usable for the conclusion.
 
 ---
 
-## 7. What was predicted, and what failed
+## 8. What was predicted, and what failed
 
 Written before the measurement (`predictions.md`), which is what makes the
 failures reportable:
@@ -149,10 +207,15 @@ and instead the colour axis dominated while the size axis moved the other way.
 
 ---
 
-## 8. Limitations to state
+## 9. Limitations to state
 
 - **The overall difference is within noise.** +0.3 pp at k=1, won in 58% of
-  draws. Only the conditional results and the C-vs-A' comparison are outside it.
+  draws. Only the species-group ordering and the C-vs-A' comparison are outside
+  it; **no environment slice is.**
+- **The environment axes are confounded with species, and the confound is
+  larger than the effect.** Uncontrolled, colour looked worth +0.70 pp;
+  controlled, +0.05. Every axis of this test set must be read inside a class
+  before it is claimed.
 - **Significance, stated both ways.** Nothing clears the pre-set conservative
   bar (|mean| >= 2x the per-draw standard deviation). A sign test over draws is
   overwhelming for the large slices (95-96% of 200). But the draws resample the
