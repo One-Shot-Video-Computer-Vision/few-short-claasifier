@@ -53,3 +53,8 @@ demo/data.json
 
 # person 4's feature caches: 5.6 MB each, rebuilt by src/extract.py
 runs/main/features/
+
+# ENA24 reference pool: metadata and images are re-fetchable by
+# scripts/build_ena24_refs.py; the chosen 330 rows ARE committed, as the
+# manifest outputs/testset/ena24_refs.csv
+data/ena24/
