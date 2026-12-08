@@ -396,3 +396,47 @@ not a property of big animals.
 - **The highest-accuracy setting measured anywhere in this project** is Caltech
   references, k=10, with reference and query both near: 38.1% overall and 39.3%
   in the near -> near cell at k=5, against 9.1% chance.
+
+---
+
+## 11. Attention maps: the model looks at the animal and still encodes the camera
+
+`scripts/attention_maps.py` on eight validation images, [CLS] attention
+averaged over heads, for A, C and A' at 448 px
+(`outputs/figures/attention_compare.png`).
+
+**The three maps are visually indistinguishable, image by image.** Fine-tuning
+changed where the model looks hardly at all -- which is the same answer the
+numbers gave: across-camera standard deviation is 8.9 for A and 8.9 to 9.2 for
+every one of C's ten checkpoints, and the worst camera moves 1.6% to 1.5%.
+**DoRA's object-discovery mechanism -- find objects with [CLS] attention,
+separate them with Sinkhorn, track them across frames, mask the rest -- is
+aimed squarely at this, and 3,000 steps of it moved nothing we can see or
+measure.**
+
+**But the more interesting half is where the attention already was.** On six of
+the eight images -- bobcat, cat, deer, dog, fox, rabbit, opossum -- model A's
+attention sits on the animal, often tightly. It is **not** true that these
+backbones fail to find the animal. The clear failure is **coyote**, where all
+three models spread their attention over the fence posts and brickwork and
+almost none of it lands on the animal, exactly as recorded when only A had
+been plotted.
+
+**So the background dependence measured in section 10 is not simply an
+attention failure.** The model looks at the animal and its feature vector
+still carries enough of the camera that a reference from another project costs
+10 pp and cropping to the animal buys nothing. Attention and representation
+come apart: *where the model looks* is mostly right, *what it encodes* is
+still substantially the scene.
+
+That is the honest answer to "is our DoRA model weak because it latches onto
+the background?":
+
+- it is **not weak** -- on the pipeline of record it is the best of the three,
+  C >= A in 6 of 6 cells and A' behind in 6 of 6;
+- it **does** carry the background, but **no more than A does**, and the maps
+  show it looks in the same places;
+- what failed is **DoRA's specific claim** that object discovery would reduce
+  that dependence. At this budget it did not, which is why the gain is about
+  half a point and comes from species familiarity rather than from better
+  object focus.
