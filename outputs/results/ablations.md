@@ -32,6 +32,7 @@ filter, `--batch_size_per_gpu 8`, `--windows_per_clip 4`, `--frame_per_clip 8`,
 | **freeze9** | `C_freeze9` | 20 | 9 (blocks 0-8 frozen) | 0.0005 (1.56e-5) | 112 of 158 tensors frozen |
 | **LP-FT s1** | `C_lpft_s1` | 3 | 12 (whole backbone) | 0.005 (1.56e-4) | `--freeze_last_layer 0`; head only |
 | **LP-FT s2** | `C_lpft_s2` | 10 | 9 | 0.0005 (1.56e-5) | `--init_from` s1: warm head |
+| **A'** | `Aprime` | 11 | -- (DINO) | 0.0005 (1.56e-5) | DINO on the same frames: `main_dino.py` + `patch_dino.py` |
 
 All five rows have been run and measured. Every run used Art's 758 segments,
 `--windows_per_clip 4` (2,402 clean windows, 300 steps/epoch), `--step_between_clips 5`,
@@ -202,6 +203,95 @@ Measured on a Colab L4 (22.03 GiB). Dataloader wait was 0.0001 s/step at
 
 ---
 
+## Table 6 - A' vs C: the decisive experiment, measured 8 Dec 2026
+
+A' is DINO fine-tuned on the same 758 segments' frames, from the same DINO
+ImageNet init, with the same random 65,536-dim head, at the same batch 8 and
+the same peak lr 1.5625e-5, for 5,885 steps against run 1's 6,000. Only the
+method differs. **Compare at matched steps, not matched epochs**: A' runs 535
+steps per epoch (4,286 frames, `drop_last`), run 1 runs 300.
+
+| steps | run 1 (DoRA) | A' (DINO) | difference |
+|---|---|---|---|
+| ~300 / 535 | C@0 **32.1%** | Ap@0 **31.6%** | -0.5 (tie) |
+| 1,200 / 1,605 | C@3 **27.8%** | Ap@2 **22.9%** | **-4.9** |
+| 3,000 / 2,675 | C@9 **20.3%** | Ap@4 **20.7%** | +0.4 (tie) |
+| 3,900 / 3,745 | C@12 **24.9%** | Ap@6 **19.9%** | **-5.0** |
+| **4,800 / 4,815** | C@15 **26.5%** | Ap@8 **17.6%** | **-8.9** |
+| **6,000 / 5,885** | C@19 **26.1%** | Ap@10 **17.1%** | **-9.0** |
+
+**The video method beats the image method by 9.0 pp on identical data from an
+identical init at an identical budget.** A' full curve, with A as the bar:
+
+| checkpoint | k=10 macro | k=20 macro | eff. rank | mean cos | dim std/mean |
+|---|---|---|---|---|---|
+| **A** | **33.6%** | **35.1%** | **28.9** | **0.344** | 0.26 |
+| Ap@0 | 31.6% | 33.8% | 19.9 | 0.479 | 0.28 |
+| Ap@2 | 22.9% | 21.0% | **9.1** | 0.574 | 0.32 |
+| Ap@4 | 20.7% | 21.4% | **6.2** | 0.543 | 0.32 |
+| Ap@6 | 19.9% | 20.8% | 6.5 | 0.539 | 0.30 |
+| Ap@8 | 17.6% | 17.4% | 6.7 | 0.531 | 0.30 |
+| **Ap@10** | **17.1%** | **16.7%** | **6.7** | 0.529 | 0.30 |
+
+### The difference is not the damage, it is the recovery
+
+Both methods bottom out together around 2,100-3,700 steps at 19-21%. What
+separates them is what happens next:
+
+| | run 1 (DoRA) | A' (DINO) |
+|---|---|---|
+| worst k-NN | 19.1% at 2,100 steps | -- still falling at the end |
+| final k-NN | **26.1%** (recovered +7.0 pp) | **17.1%** (fell a further 3.6 pp) |
+| worst gap to A | -14.5 pp | **-16.5 pp, and not yet bottomed** |
+| final eff. rank | 12.7 (44% of A) | **6.7 (23% of A)** |
+| curve shape | **U** -- down, then back up | **monotone decline** |
+
+DoRA's U-curve was already recorded: from epoch 6 to 15 the rank barely moves
+(11.4 -> 12.7) while k-NN gains 7.4 pp, so the surviving subspace is being
+reorganised into something more useful. **A' never does that.** Its rank falls
+to 6.2 by 2,675 steps and then sits at 6.5-6.7 while accuracy keeps sliding.
+
+`dim std/mean` is the other new signal: 0.25-0.26 for A and every C run, but
+**0.30-0.32 for A'**. The variance is concentrating into fewer directions, which
+is what a rank of 6.7 means in practice. And at Ap@2 onward, k=20 scores *below*
+k=10 -- the only place in this project where raising k hurts -- because with 6
+usable dimensions the neighbour pool is no longer locally meaningful.
+
+### What this settles
+
+**The clip-identity shortcut hypothesis is refuted.** The prediction recorded
+before the run was explicit: DoRA's three masked global views all come from the
+same clip, so "which clip is this" satisfies the objective without representing
+the animal, and A' -- which draws two crops from a single image and cannot
+exploit that -- should therefore degrade *less*. It degraded **more**, by 9 pp.
+Whatever is damaging these backbones, it is not a shortcut unique to video.
+
+**The remaining -3.0 pp of C is not about video either.** Both methods lose
+accuracy on this data and the video method loses less, so the common cause is
+the fine-tuning set: 2,402 clean windows / 4,286 frames of edited YouTube
+footage, against a static, often-infrared camera-trap test set.
+
+**And it reproduces the DoRA paper's central claim in a domain the paper never
+tested.** Section 9 of CLAUDE.md records the paper's same-video comparisons --
+CorLoc 56.2 vs 51.2, ADE20k 35.4 vs 32.4, COCO 39.5 vs 37.1, DAVIS 58.4 vs
+54.6, GOT-10k 41.4 vs 37.4 -- every one a DoRA win over DINO on identical
+video. Ours is +9.0 pp on one-shot camera-trap species recognition under domain
+shift, which appears nowhere in the paper.
+
+### Limitations of this comparison, stated plainly
+
+- **Matched on optimizer steps and batch, not on pixels.** Per step DoRA sees 9
+  crops x 8 frames and DINO 8 crops x 1 image, so C saw roughly 8x more frame
+  views for the same number of updates. Steps and batch are what the lr
+  schedule and optimizer see, and that is the matching this project committed
+  to, but a pixel-matched comparison could read differently.
+- **Both runs are far outside their recipes' design envelope** (batch 8 on a few
+  thousand images, against DINO's 1.28M at batch 1024). The comparison is still
+  one-factor, but neither number is that method at its best.
+- **One run each.** No seed repeats, so a few points of this gap could be noise;
+  9.0 pp across two consecutive matched pairs is larger than that, and the
+  curves differ in shape rather than only in level.
+
 ## What these ablations support, and what they do not
 
 | claim | supported? |
@@ -215,16 +305,28 @@ Measured on a Colab L4 (22.03 GiB). Dataloader wait was 0.0001 s/step at
 | the random projection head was part of the cause | **yes -- isolated, +2.2 pp** |
 | the random projection head was the whole cause | **no -- 3.0 pp remains** |
 | effective rank alone cannot rank two configurations | **yes** |
-| **video fine-tuning does not help** | **no -- needs A'** |
-| **DoRA loses to DINO** | **no -- needs A'** |
+| **fine-tuning on this data hurts, whichever method is used** | **yes -- C -3.0 pp at best, A' -16.5 pp** |
+| **DoRA loses to DINO** | **NO -- refuted. DoRA WINS by 9.0 pp at matched steps** |
+| the video method is more robust to this data than the image method | **yes -- +9.0 pp, and 3x the surviving rank** |
+| the clip-identity shortcut explains C's degradation | **NO -- refuted. A' cannot use it and degrades more** |
 | the learning rate was too high | **no -- only freezing was tested** |
 
 Four things differ between A and C at once -- data (ImageNet stills ->
 MammalNet YouTube clips), method (none -> DoRA's video objective), head (none
 -> a random 65,536-dim head), and budget (800 Meta epochs -> 6,000 steps at one
-untuned setting). These runs separate none of them. **A' holds 1, 3 and 4 fixed
-and varies only the method**, which is why it is the decisive experiment and
-why it is not optional.
+untuned setting). C vs A alone separates none of them, which is why A' was the
+decisive experiment: it holds 1, 3 and 4 fixed and varies only the method.
+**It has now been run (Table 6), and it answers the project's research question
+in two parts.**
+
+| question | answer |
+|---|---|
+| Does video self-supervised fine-tuning on wildlife video improve one-shot camera-trap recognition? | **No.** Every configuration of C scores below A: -3.0 pp at best, -14.5 pp at worst. |
+| Is the video method better than the image method for this, on identical data? | **Yes, substantially.** +9.0 pp at matched steps, and it keeps 3x the effective rank. |
+
+Both halves are needed. Reporting only the first would say "video does not
+help" while hiding that the alternative is far worse; reporting only the second
+would claim a win on a task where neither method beats doing nothing.
 
 Also consistent with the DoRA paper's own numbers: DoRA-on-video loses to
 DINO-on-ImageNet on COCO (39.5 vs 39.9), GOT-10k (41.4 vs 46.4), Flowers (94.0

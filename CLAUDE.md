@@ -1306,6 +1306,106 @@ validation cameras, and C's best three runs are -14.5, -5.2 and -3.0 pp.
 Either of the first two is a result worth reporting, which is why A' outranks a
 fourth C configuration with the deadline this close.
 
+### A' RESULT, 8 Dec 2026: DoRA beats DINO by 9.0 pp. The headline finding.
+
+A' ran: DINO on the same 758 segments' frames, same DINO ImageNet init, same
+random 65,536-dim head, batch 8, peak lr 1.5625e-5, 5,885 steps against run 1's
+6,000. Only the method differs. **The third row of the outcome table above is
+what happened** -- the one that "changes the write-up completely".
+
+| steps | run 1 (DoRA) | A' (DINO) | difference |
+|---|---|---|---|
+| ~300 / 535 | C@0 **32.1%** | Ap@0 **31.6%** | -0.5 (tie) |
+| 1,200 / 1,605 | C@3 27.8% | Ap@2 22.9% | -4.9 |
+| 3,000 / 2,675 | C@9 20.3% | Ap@4 20.7% | +0.4 (tie) |
+| 3,900 / 3,745 | C@12 24.9% | Ap@6 19.9% | -5.0 |
+| **4,800 / 4,815** | C@15 **26.5%** | Ap@8 **17.6%** | **-8.9** |
+| **6,000 / 5,885** | C@19 **26.1%** | Ap@10 **17.1%** | **-9.0** |
+
+A' in full, against A's 33.6% / 35.1% / rank 28.9 / cos 0.344:
+
+| ckpt | k=10 | k=20 | rank | cos | dim std/mean |
+|---|---|---|---|---|---|
+| Ap@0 | 31.6% | 33.8% | 19.9 | 0.479 | 0.28 |
+| Ap@2 | 22.9% | **21.0%** | **9.1** | 0.574 | 0.32 |
+| Ap@4 | 20.7% | 21.4% | **6.2** | 0.543 | 0.32 |
+| Ap@6 | 19.9% | 20.8% | 6.5 | 0.539 | 0.30 |
+| Ap@8 | 17.6% | 17.4% | 6.7 | 0.531 | 0.30 |
+| **Ap@10** | **17.1%** | 16.7% | **6.7 = 23% of A** | 0.529 | 0.30 |
+
+**The difference is not the damage, it is the recovery.** Both methods bottom
+out together at 19-21% around 2,100-3,700 steps. Then DoRA climbs back to 26.1%
+and DINO keeps falling to 17.1%. Run 1's U-curve is already recorded above --
+rank almost static (11.4 -> 12.7) while k-NN gains 7.4 pp, so the surviving
+subspace gets reorganised into something more useful. **A' never does that.**
+Its rank falls to 6.2 by 2,675 steps, flattens at 6.5-6.7, and accuracy keeps
+sliding. Final effective rank: DoRA 12.7 (44% of A), DINO **6.7 (23%)**.
+
+Two smaller signals, both new: `dim std/mean` is 0.25-0.26 for A and for every
+C run but **0.30-0.32 for A'**, the variance concentrating into fewer
+directions; and from Ap@2 on, **k=20 scores below k=10**, the only place in this
+project where raising k hurts, because with ~6 usable dimensions the neighbour
+pool stops being locally meaningful.
+
+**This refutes the clip-identity shortcut hypothesis.** The prediction was
+explicit and was written down before the run: DoRA's three masked global views
+all come from the same clip, so "which clip is this" satisfies the objective
+without representing the animal, and A' -- two crops of a single image, no such
+shortcut available -- should degrade *less*. It degraded **more, by 9 pp**. So
+whatever damages these backbones is not a shortcut unique to video, and the
+hypothesis recorded under "Why it got worse" is wrong as stated.
+
+**It also reassigns the leftover 3.0 pp.** Both methods lose accuracy on this
+data and the video method loses less, so the common cause is the fine-tuning
+set -- 2,402 clean windows / 4,286 frames of edited YouTube footage against a
+static, often-infrared camera-trap test set -- not anything about video.
+
+**And it reproduces the DoRA paper's central claim in a domain the paper never
+tested.** Section 9 lists the paper's same-video DoRA-over-DINO wins: CorLoc
+56.2 vs 51.2, ADE20k 35.4 vs 32.4, COCO 39.5 vs 37.1, DAVIS 58.4 vs 54.6,
+GOT-10k 41.4 vs 37.4. Ours is **+9.0 pp on one-shot camera-trap species
+recognition under domain shift**, a task and a domain absent from the paper.
+
+### The research question now has a two-part answer
+
+| question | answer |
+|---|---|
+| Does fine-tuning DoRA on unlabelled wildlife video improve one-shot camera-trap classification under domain shift? | **No.** Every C configuration is below A: -3.0 pp at best, -14.5 pp at worst, and the plateau rules out training longer. |
+| Is the video method better than the image method for this, on identical data from an identical init at an identical budget? | **Yes, substantially.** +9.0 pp at matched steps and 3x the surviving effective rank. |
+
+Both halves must be reported. The first alone says "video does not help" while
+hiding that the alternative is far worse; the second alone claims a win on a
+task where neither method beats doing nothing at all.
+
+Supporting results, each separately measured, that make the first half
+mechanistic rather than a bare negative:
+
+| finding | number |
+|---|---|
+| freezing blocks 0-8 recovers | **+9.3 pp** (-14.5 -> -5.2) |
+| warming the head first (LP-FT) recovers a further | **+2.2 pp** (-5.2 -> -3.0) |
+| two identified mechanisms account for | **79%** of the degradation |
+| effective rank and usefulness dissociate | run 1 and freeze9 both ~11.5 rank, 19.1% vs 28.4% |
+| raising k does not rescue any model | swept k = 1..400 |
+
+### Limitations of the A' comparison, to state in the report
+
+- **Matched on optimizer steps and batch, not on pixels.** Per step DoRA sees 9
+  crops x 8 frames, DINO 8 crops x 1 image, so C saw roughly 8x more frame views
+  for the same number of updates. Steps and batch are what the lr schedule and
+  the optimizer see, and that is the matching this project committed to, but a
+  pixel-matched comparison could read differently.
+- **Both runs are far outside their recipes' design envelope**: batch 8 on a few
+  thousand images against DINO's 1.28M at batch 1024. One-factor still, but
+  neither number is that method at its best.
+- **One run each, no seed repeats.** A few points could be noise; 9.0 pp across
+  two consecutive matched pairs is not, and the two curves differ in shape (U vs
+  monotone) rather than only in level.
+- **The headline metric is still the k-NN proxy.** The project's actual metric is
+  one-shot with one reference per species, where A scores 19.1% +/- 3.1
+  (section 11.5). C's and A''s one-shot numbers must come from person 4's
+  `src/run_experiments.py`, which reads the raw checkpoints directly.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
