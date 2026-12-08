@@ -33,6 +33,7 @@ filter, `--batch_size_per_gpu 8`, `--windows_per_clip 4`, `--frame_per_clip 8`,
 | **LP-FT s1** | `C_lpft_s1` | 3 | 12 (whole backbone) | 0.005 (1.56e-4) | `--freeze_last_layer 0`; head only |
 | **LP-FT s2** | `C_lpft_s2` | 10 | 9 | 0.0005 (1.56e-5) | `--init_from` s1: warm head |
 | **A'** | `Aprime` | 11 | -- (DINO) | 0.0005 (1.56e-5) | DINO on the same frames: `main_dino.py` + `patch_dino.py` |
+| **A'-div** | `Aprime_div` | 11 | -- (DINO) | 0.0005 (1.56e-5) | same, on 1,407 clips instead of 600 (`data/frames_div`) |
 
 All five rows have been run and measured. Every run used Art's 758 segments,
 `--windows_per_clip 4` (2,402 clean windows, 300 steps/epoch), `--step_between_clips 5`,
@@ -322,6 +323,86 @@ shift, which appears nowhere in the paper.
   9.0 pp across two consecutive matched pairs is larger than that, and the
   curves differ in shape rather than only in level.
 
+## Table 7 - scene diversity: 600 clips vs 1,407, measured 8 Dec 2026
+
+DINO again, same init, same head, batch 8, peak lr 1.5625e-5, warmup 9.09% of
+training in both. One factor changes: **600 distinct clips -> 1,407 (2.35x)**,
+with frames per clip (7.1 vs 8.0), short side (288) and file size (38 vs 40 KB)
+all matched. 87% of our scenes are ones Art's bundle does not contain.
+
+| ckpt | steps | k=10 | k=20 | eff. rank | mean cos |
+|---|---|---|---|---|---|
+| **A** | -- | **33.6%** | **35.1%** | **28.9** | **0.344** |
+| Ad@0 | 1,407 | **26.1%** | 27.4% | 7.4 | 0.641 |
+| Ad@2 | 4,221 | 23.3% | 25.7% | **4.5** | 0.462 |
+| Ad@4 | 7,035 | 19.7% | 20.1% | 5.3 | 0.444 |
+| Ad@6 | 9,849 | **19.2%** | 20.4% | 6.0 | 0.440 |
+| Ad@8 | 12,663 | 21.0% | 22.3% | 6.2 | 0.445 |
+| Ad@10 | 15,477 | **21.2%** | 22.3% | 6.2 | 0.446 |
+
+**More scenes help, at every matched step budget:**
+
+| steps | Art, 600 clips | ours, 1,407 clips | difference |
+|---|---|---|---|
+| ~1,500 | Ap@2 **22.9%** | Ad@0 **26.1%** | **+3.2** |
+| ~4,000 | Ap@6 **19.9%** | Ad@2 **23.3%** | **+3.4** |
+| **5,885** | Ap@10 **17.1%** (final) | **21.2%** (interpolated) | **+4.1** |
+
+**So the data hypothesis is supported, and now quantified: 2.35x the scenes
+recovers 25% of DINO's damage** (gap to A goes -16.5 pp -> -12.4 pp at the same
+5,885 steps). It is a real effect and it is not nearly enough.
+
+**Crude extrapolation, for future work only.** If the gain were log-linear in
+scene count, closing the remaining 12.4 pp would take roughly 2.35^(12.4/4.1)
+= about **20x** more scenes than Art's 600, i.e. ~12,000 distinct clips. Our
+whole MammalNet download is 1,408. This is an order-of-magnitude sanity check,
+not a fit -- two points cannot establish a trend -- but it does say the fix is
+not "a bit more data".
+
+### The shape of the curve changes, and that is the more interesting result
+
+| | Ap (600 clips) | **Ad (1,407 clips)** | run 1 (DoRA) |
+|---|---|---|---|
+| worst k-NN | 17.1% **at the end** | 19.2% at 9,849 steps | 19.1% at 2,100 steps |
+| final k-NN | **17.1%** | **21.2%** (recovered +2.0) | **26.1%** (recovered +7.0) |
+| curve shape | **monotone decline** | **U** | **U** |
+
+On 600 clips DINO never stops falling. On 1,407 it bottoms out and climbs back,
+which is the behaviour DoRA showed on 600. **Scene diversity gives the image
+method the recovery the video method already had** -- and DoRA's recovery is
+still the larger one.
+
+### Even with 2.35x the data and 2.6x the steps, DINO does not catch DoRA
+
+Ad@10 scores **21.2%** after 15,477 steps on 1,407 clips. Run 1 scores
+**26.1%** after 6,000 steps on 600 clips. **The video method wins by 4.9 pp
+while using 38% of the steps and 43% of the scenes.** That strengthens Table 6
+rather than weakening it: the 9.0 pp gap was not DINO being starved of data.
+
+### Third dissociation: effective rank fails again, and so does mean cos
+
+Ad's worst effective rank is **4.5**, *lower* than anything Ap reached (6.2),
+yet Ad is more accurate than Ap at every matched step. Rank is now wrong in
+three separate comparisons.
+
+`mean cos` looked like the better diagnostic, because it orders the DINO family
+correctly -- 0.344 -> 33.6%, 0.446 -> 21.2%, 0.528 -> 17.1%. **It fails across
+methods too:** run 1 sits at cos **0.525** with **26.1%**, essentially the same
+cos as Ap@10's 0.528 with **17.1%** -- 9 pp apart.
+
+| final ckpt | mean cos | k=10 |
+|---|---|---|
+| A | 0.344 | 33.6% |
+| L@9 (LP-FT, DoRA) | 0.401 | 30.9% |
+| Ad@10 (DINO, 1,407 clips) | 0.446 | 21.2% |
+| **run 1 (DoRA)** | **0.525** | **26.1%** |
+| **Ap@10 (DINO, 600 clips)** | **0.528** | **17.1%** |
+
+So neither scalar health metric is a substitute for the k-NN macro. Both are
+informative *within* one method and misleading *between* methods. That is the
+same conclusion this file reached for rank after freeze9, now confirmed twice
+more and extended to `mean cos`.
+
 ## What these ablations support, and what they do not
 
 | claim | supported? |
@@ -339,6 +420,10 @@ shift, which appears nowhere in the paper.
 | **DoRA loses to DINO** | **NO -- refuted. DoRA WINS by 9.0 pp at matched steps** |
 | the video method is more robust to this data than the image method | **yes -- +9.0 pp, and 3x the surviving rank** |
 | the clip-identity shortcut explains C's degradation | **NO -- refuted. A' cannot use it and degrades more** |
+| scene diversity is part of the cause | **yes -- 2.35x scenes recovers 25% of DINO's damage** |
+| scene diversity is the whole cause | **no -- 12.4 pp of DINO's gap survives it** |
+| DoRA's win over DINO was DINO being starved of data | **no -- DoRA still wins by 4.9 pp when DINO gets 2.35x the clips and 2.6x the steps** |
+| `mean cos` can replace the k-NN macro as a diagnostic | **no -- run 1 and Ap@10 share cos 0.52 and differ by 9 pp** |
 | the learning rate was too high | **no -- only freezing was tested** |
 
 Four things differ between A and C at once -- data (ImageNet stills ->

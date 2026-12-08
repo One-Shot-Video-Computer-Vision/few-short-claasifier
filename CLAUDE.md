@@ -1531,6 +1531,71 @@ of every segment while Art's 8-per-video spread covers more of each clip.
 still about 900x below what DINO's recipe is designed for. The useful output is
 the *size and direction* of the effect, which closes the last open question.
 
+### Diversity result, 8 Dec 2026: it helps, it is quantified, it is not enough
+
+DINO on 1,407 clips instead of 600, everything else held: same init, same
+random head, batch 8, peak lr 1.5625e-5, warmup 9.09% in both, frames per clip
+and resolution matched.
+
+| steps | Art, 600 clips | ours, 1,407 clips | difference |
+|---|---|---|---|
+| ~1,500 | Ap@2 **22.9%** | Ad@0 **26.1%** | **+3.2** |
+| ~4,000 | Ap@6 **19.9%** | Ad@2 **23.3%** | **+3.4** |
+| **5,885** | Ap@10 **17.1%** (final) | **21.2%** (interpolated) | **+4.1** |
+
+**The data hypothesis is supported and now has a number on it: 2.35x the scenes
+recovers 25% of DINO's damage** (gap to A -16.5 -> -12.4 pp at equal steps).
+Real, repeated at three step budgets, and far short of a fix.
+
+Full curve: Ad@0 26.1%, Ad@2 23.3%, Ad@4 19.7%, **Ad@6 19.2% (worst)**,
+Ad@8 21.0%, Ad@10 21.2%. Rank 7.4 / **4.5** / 5.3 / 6.0 / 6.2 / 6.2.
+Cos 0.641 / 0.462 / 0.444 / 0.440 / 0.445 / 0.446.
+
+**Crude extrapolation, future work only.** If the gain were log-linear in scene
+count, closing the remaining 12.4 pp needs about 2.35^(12.4/4.1) = **~20x**
+Art's 600 clips, i.e. ~12,000 distinct clips. Our entire MammalNet download is
+1,408. Two points cannot establish a trend, so treat this as an
+order-of-magnitude check -- but it says the fix is not "a bit more data".
+
+**The curve shape changes, which is the more interesting half.** On 600 clips
+DINO declines monotonically to the end. On 1,407 it bottoms at 19.2% and climbs
+back to 21.2% -- the U-curve DoRA already showed on 600 clips. **Scene
+diversity gives the image method the recovery the video method had for free**,
+and DoRA's recovery is still larger (+7.0 pp against +2.0).
+
+**Table 6's conclusion is strengthened, not weakened.** Ad@10 reaches 21.2%
+after 15,477 steps on 1,407 clips; run 1 reaches **26.1%** after 6,000 steps on
+600 clips. **DoRA wins by 4.9 pp on 38% of the steps and 43% of the scenes**, so
+the 9.0 pp gap in Table 6 was not DINO being starved of data.
+
+**Third strike for effective rank, and `mean cos` fails too.** Ad's worst rank
+is **4.5**, lower than anything Ap reached (6.2), yet Ad beats Ap at every
+matched step. `mean cos` orders the DINO family correctly (0.344 -> 33.6%,
+0.446 -> 21.2%, 0.528 -> 17.1%) and then breaks across methods:
+
+| final ckpt | mean cos | k=10 |
+|---|---|---|
+| A | 0.344 | 33.6% |
+| L@9 (LP-FT, DoRA) | 0.401 | 30.9% |
+| Ad@10 (DINO, 1,407 clips) | 0.446 | 21.2% |
+| **run 1 (DoRA)** | **0.525** | **26.1%** |
+| **Ap@10 (DINO, 600 clips)** | **0.528** | **17.1%** |
+
+Two checkpoints at cos 0.52 differ by 9 pp. **Neither scalar substitutes for the
+k-NN macro**; both are informative within a method and misleading between
+methods. Same conclusion this file reached for rank after freeze9, now confirmed
+twice more and extended to `mean cos`.
+
+**Where the damage now stands, attributed:**
+
+| cause | evidence | size |
+|---|---|---|
+| early blocks overwritten | freeze9 vs run 1 | **+9.3 pp** recovered |
+| random projection head | LP-FT vs freeze9 | **+2.2 pp** recovered |
+| too few distinct scenes | A'-div vs A' | **25% of DINO's damage** |
+| clip-identity shortcut | A' vs run 1 | **refuted** |
+| MammalNet-vs-camera-trap mismatch | not testable (section 5 forbids fine-tuning on camera-trap images) | **the residual** |
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
