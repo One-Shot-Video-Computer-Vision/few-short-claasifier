@@ -45,3 +45,8 @@ outputs/scene_cuts_all.csv
 outputs/scene_cuts_cap250.csv
 deliver/for_dora/
 deliver/for_noah/
+
+# built demo: sprites are derived from data/cct_images, rebuild with
+# scripts/build_demo.py rather than committing 3 MB of JPEG
+demo/sprites/
+demo/data.json

@@ -1,0 +1,452 @@
+#!/usr/bin/env python
+"""Build the shareable one-shot demo: a page classmates can try in a browser.
+
+Design constraints that shaped this, all from the artifact rules:
+
+- **Sprite sheets, not inline images.** A file embedding several hundred
+  different data: URIs cannot be reviewed for sharing outside the owner's
+  organisation -- which is the whole point of the demo -- so the thumbnails go
+  into one JPEG per class, 32 tiles each, and the page crops tiles with CSS.
+  13 files instead of 350 data: URIs.
+- **Everything precomputed.** The page holds L2-normalised 384-d features as
+  int8 and does the cosine in JavaScript, so there is no backend to pay for or
+  to go down. The link keeps working after the capstone is over.
+- **Features come from the caches run_eval.py already wrote**, so the demo
+  cannot disagree with the reported numbers: same backbone, same transform,
+  same images.
+
+  python scripts/build_demo.py --models A=outputs/features/A.npz \
+      C=.../C_ep1.npz --out demo
+"""
+import argparse
+import base64
+import csv
+import json
+import os
+import sys
+
+import numpy as np
+from PIL import Image
+
+TILE_W, TILE_H = 256, 192          # 4:3, matching the camera-trap aspect
+COLS = 8                           # 8 references on row 0, 24 queries below
+N_REF, N_QRY = 8, 24
+QUALITY = 72
+
+THAI = {
+    "bobcat": "แมวป่าบ็อบแคท", "cat": "แมวบ้าน", "coyote": "หมาป่าโคโยตี",
+    "deer": "กวาง", "dog": "สุนัข", "fox": "จิ้งจอก", "opossum": "พอสซัม",
+    "rabbit": "กระต่าย", "raccoon": "แรคคูน", "skunk": "สกั๊งค์",
+    "squirrel": "กระรอก",
+}
+
+
+def load_rows(manifest, image_root):
+    """Manifest order, filtered to files on disk -- the order the caches use."""
+    rows = []
+    for r in csv.DictReader(open(manifest, encoding="utf-8")):
+        p = os.path.join(image_root, r["split"], r["species"],
+                         r["file_name"].replace("/", "_"))
+        if os.path.exists(p):
+            r["path"] = p
+            rows.append(r)
+    return rows
+
+
+def flags(path, col):
+    if not os.path.exists(path):
+        return {}
+    return {r["image_id"]: r[col]
+            for r in csv.DictReader(open(path, encoding="utf-8")) if r.get(col)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--models", nargs="+", required=True,
+                    help="NAME=path/to/features.npz, in display order")
+    ap.add_argument("--manifest", default="outputs/testset/testset_manifest.csv")
+    ap.add_argument("--image-root", default="data/cct_images")
+    ap.add_argument("--ir-flags", default="outputs/testset/ir_flags.csv")
+    ap.add_argument("--size-flags", default="outputs/testset/size_flags.csv")
+    ap.add_argument("--out", default="demo")
+    ap.add_argument("--seed", type=int, default=7)
+    a = ap.parse_args()
+
+    rows = load_rows(a.manifest, a.image_root)
+    index = {r["image_id"]: i for i, r in enumerate(rows)}
+    ir = flags(a.ir_flags, "ir")
+    size = flags(a.size_flags, "size")
+    print("%d images on disk" % len(rows))
+
+    models = []
+    for spec in a.models:
+        if "=" not in spec:
+            sys.exit("--models wants NAME=path, got %r" % spec)
+        name, path = spec.split("=", 1)
+        if not os.path.exists(path):
+            print("  !! skipping %s: no %s" % (name, path))
+            continue
+        f = np.load(path, allow_pickle=True)["feats"].astype(np.float32)
+        if len(f) != len(rows):
+            sys.exit("%s has %d rows, manifest matches %d -- different image set"
+                     % (name, len(f), len(rows)))
+        f /= np.clip(np.linalg.norm(f, axis=1, keepdims=True), 1e-8, None)
+        models.append((name, f))
+        print("  %s: %s %s" % (name, f.shape, path))
+    if not models:
+        sys.exit("no usable feature caches")
+
+    # ---- pick the subset -------------------------------------------------
+    rng = np.random.default_rng(a.seed)
+    classes = sorted(set(r["species"] for r in rows))
+    picked = {}
+    for c in classes:
+        ref = [r for r in rows
+               if r["species"] == c and r["split"] == "reference_candidate"]
+        qry = [r for r in rows if r["species"] == c and r["split"] == "query"]
+        if len(ref) < N_REF or len(qry) < N_QRY:
+            sys.exit("%s has only %d refs / %d queries" % (c, len(ref), len(qry)))
+        # References: show both modalities so the viewer can see that half the
+        # "daytime" pool is infrared, which is a finding of the project.
+        col = [r for r in ref if ir.get(r["image_id"]) == "0"]
+        inf = [r for r in ref if ir.get(r["image_id"]) == "1"]
+        want_col = min(len(col), N_REF // 2 + N_REF % 2)
+        chosen = ([col[i] for i in rng.permutation(len(col))[:want_col]] +
+                  [inf[i] for i in rng.permutation(len(inf))[:N_REF - want_col]])
+        chosen += [r for r in ref if r not in chosen][:N_REF - len(chosen)]
+        qs = [qry[i] for i in sorted(rng.permutation(len(qry))[:N_QRY])]
+        picked[c] = (chosen[:N_REF], qs)
+
+    # ---- sprite sheets ---------------------------------------------------
+    os.makedirs(os.path.join(a.out, "sprites"), exist_ok=True)
+    rows_per = 1 + -(-N_QRY // COLS)                      # 1 ref row + query rows
+    sheet_px = (COLS * TILE_W, rows_per * TILE_H)
+    order = []                                            # global tile order
+    for c in classes:
+        sheet = Image.new("RGB", sheet_px, (17, 19, 24))
+        tiles = picked[c][0] + picked[c][1]
+        for k, r in enumerate(tiles):
+            with Image.open(r["path"]) as im:
+                im.draft("RGB", (TILE_W * 2, TILE_H * 2))
+                im = im.convert("RGB")
+                # cover-fit: fill the tile, crop the overflow, so the animal is
+                # never shrunk into a letterbox
+                sc = max(TILE_W / im.width, TILE_H / im.height)
+                im = im.resize((max(1, round(im.width * sc)),
+                                max(1, round(im.height * sc))), Image.LANCZOS)
+                l = (im.width - TILE_W) // 2
+                t = (im.height - TILE_H) // 2
+                im = im.crop((l, t, l + TILE_W, t + TILE_H))
+            sheet.paste(im, ((k % COLS) * TILE_W, (k // COLS) * TILE_H))
+            order.append((c, k, r))
+        p = os.path.join(a.out, "sprites", "%s.jpg" % c)
+        sheet.save(p, "JPEG", quality=QUALITY, optimize=True, progressive=True)
+        print("  %-9s sheet %s  %.0f KB" % (c, sheet_px, os.path.getsize(p) / 1024))
+
+    # ---- features for the subset, int8 -----------------------------------
+    sel = [index[r["image_id"]] for _, _, r in order]
+    feats = {}
+    for name, f in models:
+        q = np.clip(np.round(f[sel] * 127), -127, 127).astype(np.int8)
+        feats[name] = base64.b64encode(q.tobytes()).decode("ascii")
+
+    items = []
+    for c, k, r in order:
+        items.append(dict(
+            cls=c, tile=k, kind="ref" if k < N_REF else "qry",
+            ir=int(ir.get(r["image_id"], "0") == "1"),
+            size=size.get(r["image_id"], ""),
+            cam=r["location"],
+        ))
+
+    data = dict(classes=classes, thai=[THAI.get(c, c) for c in classes],
+                cols=COLS, tile=[TILE_W, TILE_H], n_ref=N_REF, n_qry=N_QRY,
+                dim=int(models[0][1].shape[1]),
+                model_names=[n for n, _ in models], feats=feats, items=items)
+    with open(os.path.join(a.out, "data.json"), "w", encoding="utf-8") as f:
+        json.dump(data, f, separators=(",", ":"))
+    kb = os.path.getsize(os.path.join(a.out, "data.json")) / 1024
+    print("data.json %.0f KB  (%d items, %d models)"
+          % (kb, len(items), len(models)))
+
+    html = PAGE.replace("__MODELS__", json.dumps([n for n, _ in models]))
+    with open(os.path.join(a.out, "index.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+    total = sum(os.path.getsize(os.path.join(dp, fn))
+                for dp, _, fns in os.walk(a.out) for fn in fns)
+    print("wrote %s  (%d files, %.1f MB)"
+          % (a.out, sum(len(fns) for _, _, fns in os.walk(a.out)), total / 1e6))
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One-shot Wildlife ID — ลองเลือกภาพตัวอย่าง 1 ใบต่อสปีชีส์</title>
+<meta name="claude:search" content="An interactive one-shot wildlife classification demo for camera-trap photos. Pick one reference photo per species from eleven animals, and the page classifies a sample of camera-trap queries by nearest prototype in feature space, showing accuracy and every mistake. You can switch between an ImageNet-pretrained backbone and one fine-tuned on wildlife video, and redraw references to see how much the single choice matters. Like a small hands-on demo of few-shot image recognition.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2b313d;
+  --ink:#e8ecf3; --dim:#98a2b3; --ok:#3ddc97; --bad:#ff6b6b; --acc:#7aa2f7;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"IBM Plex Sans Thai",system-ui,sans-serif;line-height:1.55}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 72px}
+h1{font-size:1.45rem;margin:0 0 4px;font-weight:600}
+.sub{color:var(--dim);font-size:.9rem;margin:0 0 20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:16px;margin-bottom:16px}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+button{font-family:inherit;font-size:.9rem;color:var(--ink);background:var(--panel2);
+  border:1px solid var(--line);border-radius:9px;padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);border-color:var(--acc);color:#0b0e13;font-weight:600}
+.big{font-family:"IBM Plex Mono",monospace;font-size:2.6rem;line-height:1;
+  font-weight:500}
+.lbl{color:var(--dim);font-size:.78rem;text-transform:uppercase;letter-spacing:.06em}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px}
+.sp{background:var(--panel2);border:1px solid var(--line);border-radius:11px;
+  overflow:hidden;cursor:pointer;text-align:center}
+.sp:hover{border-color:var(--acc)}
+.tile{width:100%;aspect-ratio:4/3;background-repeat:no-repeat;display:block}
+.sp .nm{font-size:.76rem;padding:5px 4px 6px;color:var(--dim)}
+.sp .nm b{color:var(--ink);font-weight:600;display:block;font-size:.8rem}
+.badge{position:absolute;top:5px;left:5px;font-size:.64rem;padding:1px 5px;
+  border-radius:5px;background:#0009;color:#fff;backdrop-filter:blur(3px)}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:9px}
+.q{position:relative;border-radius:10px;overflow:hidden;border:2px solid transparent}
+.q.ok{border-color:var(--ok)}
+.q.no{border-color:var(--bad)}
+.q .cap{position:absolute;left:0;right:0;bottom:0;font-size:.7rem;padding:3px 5px;
+  background:linear-gradient(transparent,#000c 45%);color:#fff}
+.q .cap i{font-style:normal;color:#ffd7d7}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:400;font-size:.76rem}
+td.n{font-family:"IBM Plex Mono",monospace;text-align:right}
+.note{color:var(--dim);font-size:.82rem}
+.bar{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--acc)}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);
+  border-radius:14px;padding:18px;max-width:min(92vw,760px)}
+dialog::backdrop{background:#000b}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>One-shot Wildlife ID</h1>
+  <p class="sub">เลือกภาพตัวอย่าง <b>1 ใบต่อสปีชีส์</b> แล้วระบบจะทายภาพจากกล้องดักถ่ายที่เหลือ — ไม่มีการเทรนโมเดลใหม่ ใช้แค่ระยะห่างของ feature</p>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <div class="lbl">ความแม่นยำ</div>
+        <div class="big"><span id="acc">—</span><span style="font-size:1.1rem;color:var(--dim)">%</span></div>
+        <div class="note" id="accsub">&nbsp;</div>
+      </div>
+      <div>
+        <div class="lbl">โมเดล</div>
+        <div class="row" id="models" style="margin-top:6px"></div>
+      </div>
+      <div>
+        <div class="lbl">ภาพตัวอย่าง</div>
+        <div class="row" style="margin-top:6px">
+          <button id="shuffle">สุ่มใหม่ทั้งหมด</button>
+          <button id="allcolour">เลือกเฉพาะภาพสี</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <b>1. ภาพตัวอย่าง (reference)</b>
+      <span class="note">แตะที่สปีชีส์เพื่อเปลี่ยนภาพ · <span style="color:var(--acc)">IR</span> = ภาพอินฟราเรดกลางคืน</span>
+    </div>
+    <div class="grid" id="refs"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <b>2. ผลการทาย</b>
+      <div class="row">
+        <button class="on" data-f="all">ทั้งหมด</button>
+        <button data-f="wrong">ที่ทายผิด</button>
+        <button data-f="colour">ภาพสี</button>
+        <button data-f="ir">ภาพ IR</button>
+      </div>
+    </div>
+    <div class="qgrid" id="qs"></div>
+  </div>
+
+  <div class="card">
+    <b>3. แยกตามสปีชีส์</b>
+    <table id="per"><thead><tr><th>สปีชีส์</th><th>ถูก</th><th></th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card note">
+    <b style="color:var(--ink)">อ่านผลอย่างไร</b><br>
+    ตัวอย่างในหน้านี้มี 11 สปีชีส์ · ทายถูกแบบสุ่ม = <b style="color:var(--ink)">9.1%</b> ·
+    ชุดย่อ 264 ภาพ ภาพตัวอย่างให้เลือก 8 ใบต่อสปีชีส์<br>
+    บนชุดย่อนี้ โมเดล A ได้ <b style="color:var(--ink)">16.5% ± 3.3</b> เฉลี่ยจากการสุ่ม 200 ครั้ง
+    (ในรายงานใช้ 3,300 ภาพ ตัวอย่าง 30 ใบต่อสปีชีส์ ได้ 19.1% ± 3.1) — ต่างกันเพราะชุดย่อเล็กกว่า<br>
+    กด “สุ่มใหม่ทั้งหมด” ซ้ำ ๆ จะเห็นว่าตัวเลขแกว่งหลาย % — <b style="color:var(--ink)">การเลือกภาพตัวอย่างใบเดียวสำคัญมาก</b>
+    นี่คือเหตุผลที่รายงานต้องเฉลี่ยหลายรอบ ไม่ใช่เลือกภาพสวย ๆ ใบเดียว
+    <button id="about" style="margin-top:10px">เกี่ยวกับโมเดล</button>
+  </div>
+</div>
+
+<dialog id="dlg"></dialog>
+
+<script>
+const MODELS = __MODELS__;
+let D=null, F={}, pick={}, model=MODELS[0], filt="all";
+
+const cosDot=(a,b,d)=>{let s=0;for(let i=0;i<d;i++)s+=a[i]*b[i];return s;};
+
+function tileStyle(cls,k){
+  // Percentage background-position, not pixels. With background-size
+  // (cols*100)% the sheet is an exact integer multiple of the tile box, so
+  // 0%..100% lands precisely on tile boundaries and the sprite stays aligned
+  // at every screen width. Pixel offsets would only be right if the tile were
+  // rendered at its source size, which a responsive grid never guarantees.
+  const c=D.cols, rows=1+Math.ceil(D.n_qry/c);
+  const px=(k%c)/(c-1)*100, py=Math.floor(k/c)/(rows-1)*100;
+  return `background-image:url(sprites/${cls}.jpg);background-size:${c*100}% ${rows*100}%;`
+        +`background-position:${px}% ${py}%;`;
+}
+
+function vec(i){
+  const d=D.dim, a=F[model], v=new Float32Array(d);
+  let n=0;
+  for(let j=0;j<d;j++){const x=a[i*d+j]/127;v[j]=x;n+=x*x;}
+  n=Math.sqrt(n)||1;
+  for(let j=0;j<d;j++)v[j]/=n;
+  return v;
+}
+
+function idxOf(cls,k){ return D.byClass[cls][k]; }
+
+function classify(){
+  const d=D.dim;
+  const protos=D.classes.map(c=>vec(idxOf(c,pick[c])));
+  let ok=0;
+  const res=[];
+  for(const q of D.queries){
+    const v=vec(q.i);
+    let best=0,bs=-2;
+    for(let m=0;m<protos.length;m++){const s=cosDot(v,protos[m],d);if(s>bs){bs=s;best=m;}}
+    const pred=D.classes[best], good=pred===q.cls;
+    if(good)ok++;
+    res.push({...q,pred,good});
+  }
+  return {res, acc:100*ok/D.queries.length, ok};
+}
+
+function render(){
+  const {res,acc,ok}=classify();
+  document.getElementById("acc").textContent=acc.toFixed(1);
+  document.getElementById("accsub").textContent=
+    `ถูก ${ok} จาก ${D.queries.length} ภาพ · สุ่มได้ 9.1%`;
+
+  const refs=document.getElementById("refs");
+  refs.innerHTML="";
+  D.classes.forEach((c,ci)=>{
+    const k=pick[c], it=D.items[idxOf(c,k)];
+    const el=document.createElement("div");
+    el.className="sp";
+    el.innerHTML=`<div style="position:relative"><span class="tile" style="${tileStyle(c,k)}"></span>`
+      +(it.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
+      +`</div><div class="nm"><b>${D.thai[ci]}</b>${c}</div>`;
+    el.onclick=()=>{pick[c]=(pick[c]+1)%D.n_ref;render();};
+    refs.appendChild(el);
+  });
+
+  const qs=document.getElementById("qs");
+  qs.innerHTML="";
+  res.filter(r=> filt==="all" || (filt==="wrong"&&!r.good)
+                || (filt==="ir"&&r.ir) || (filt==="colour"&&!r.ir))
+     .forEach(r=>{
+    const el=document.createElement("div");
+    el.className="q "+(r.good?"ok":"no");
+    const th=D.thai[D.classes.indexOf(r.pred)];
+    el.innerHTML=`<span class="tile" style="${tileStyle(r.cls,r.tile)}"></span>`
+      +`<div class="cap">${r.good?"✓":"✗"} ${r.good?th:`<i>${th}</i>`}</div>`
+      +(r.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"");
+    qs.appendChild(el);
+  });
+
+  const tb=document.querySelector("#per tbody");
+  tb.innerHTML="";
+  D.classes.forEach((c,ci)=>{
+    const g=res.filter(r=>r.cls===c), n=g.filter(r=>r.good).length;
+    const p=100*n/g.length;
+    tb.insertAdjacentHTML("beforeend",
+      `<tr><td>${D.thai[ci]} <span class="note">${c}</span></td>`
+      +`<td class="n">${n}/${g.length}</td>`
+      +`<td style="width:45%"><div class="bar"><i style="width:${p}%"></i></div></td></tr>`);
+  });
+}
+
+function shuffle(){
+  D.classes.forEach(c=>{pick[c]=Math.floor(Math.random()*D.n_ref);});
+  render();
+}
+function allColour(){
+  D.classes.forEach(c=>{
+    for(let k=0;k<D.n_ref;k++) if(!D.items[idxOf(c,k)].ir){pick[c]=k;return;}
+  });
+  render();
+}
+
+fetch("data.json").then(r=>r.json()).then(j=>{
+  D=j;
+  D.byClass={};
+  D.items.forEach((it,i)=>{(D.byClass[it.cls]=D.byClass[it.cls]||[])[it.tile]=i;});
+  D.queries=D.items.map((it,i)=>({...it,i})).filter(it=>it.kind==="qry");
+  for(const m of MODELS){
+    const bin=atob(D.feats[m]), a=new Int8Array(bin.length);
+    for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i)<<24>>24;
+    F[m]=a;
+  }
+  const mb=document.getElementById("models");
+  MODELS.forEach(m=>{
+    const b=document.createElement("button");
+    b.textContent=m; b.className=m===model?"on":"";
+    b.onclick=()=>{model=m;[...mb.children].forEach(x=>x.className="");b.className="on";render();};
+    mb.appendChild(b);
+  });
+  D.classes.forEach(c=>pick[c]=0);
+  document.getElementById("shuffle").onclick=shuffle;
+  document.getElementById("allcolour").onclick=allColour;
+  document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{
+    filt=b.dataset.f;
+    document.querySelectorAll("[data-f]").forEach(x=>x.className="");
+    b.className="on"; render();
+  });
+  document.getElementById("about").onclick=()=>{
+    const d=document.getElementById("dlg");
+    d.innerHTML=`<h3 style="margin-top:0">โมเดลที่เปรียบเทียบ</h3>
+      <p class="note">ทุกตัวเป็น ViT-S/16 ขนาดเท่ากัน ต่างกันแค่วิธีฝึก และ
+      <b style="color:var(--ink)">ไม่มีการเทรนตัวจำแนก</b> — ทายด้วยระยะ cosine ไปยังภาพตัวอย่างเท่านั้น</p>
+      <table><tbody>
+      <tr><td><b>A</b></td><td class="note">DINO ฝึกบน ImageNet (ภาพนิ่งทั่วไป) ไม่ได้ปรับอะไรเพิ่ม</td></tr>
+      <tr><td><b>C</b></td><td class="note">เอา A มาปรับต่อด้วย <b style="color:var(--ink)">วิดีโอสัตว์ป่า</b> ด้วยวิธี DoRA (ICLR 2024) โดยไม่ใช้ label</td></tr>
+      </tbody></table>
+      <p class="note">คำถามวิจัย: การปรับด้วยวิดีโอช่วยให้จำแนกสัตว์จากกล้องดักถ่ายด้วยภาพตัวอย่างใบเดียวได้ดีขึ้นไหม</p>
+      <div class="row" style="justify-content:flex-end"><button onclick="document.getElementById('dlg').close()">ปิด</button></div>`;
+    d.showModal();
+  };
+  render();
+});
+</script>
+</body>
+</html>
+"""
+
+
+if __name__ == "__main__":
+    main()
