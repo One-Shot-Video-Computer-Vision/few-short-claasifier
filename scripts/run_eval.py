@@ -59,16 +59,27 @@ def main():
     ap.add_argument("--num-workers", type=int,
                     default=min(8, (os.cpu_count() or 2)))
     ap.add_argument("--refresh", action="store_true")
-    ap.add_argument("--ref-colour-only", action="store_true",
-                    help="Draw references only from images measured as colour. "
-                         "CLAUDE.md section 3 requires daytime references, or "
-                         "the day/night shift disappears -- but 49.7%% of the "
-                         "reference pool is infrared despite every row being "
-                         "flagged daytime. This enforces the rule on the "
-                         "pixels. It drops any class with no colour reference "
-                         "(opossum 30/30 and skunk 26/26 are entirely IR), so "
-                         "it changes the task to fewer classes: report it "
-                         "beside the 11-class number, not instead of it.")
+    ap.add_argument("--ref-modality", choices=["any", "colour", "ir"],
+                    default="any",
+                    help="Which images may be drawn as the single reference. "
+                         "One-shot puts no condition on the reference, so an "
+                         "infrared reference is a legitimate reference and the "
+                         "reference pool being 49.7%% infrared is a FACTOR TO "
+                         "STUDY, not a defect. Crossing this with the "
+                         "colour/ir split of the queries gives the 2x2 that "
+                         "separates a real modality shift (colour reference, "
+                         "IR query) from a matched pair (IR reference, IR "
+                         "query), which is what section 3 was trying to get at "
+                         "by restricting references to daytime. 'any' is the "
+                         "main result. Run 'colour' and 'ir' to fill the 2x2.")
+    ap.add_argument("--classes", nargs="*", default=None,
+                    help="Restrict to these species. Needed to make the 2x2 "
+                         "comparable: --ref-modality colour has no reference "
+                         "for opossum or skunk (30/30 and 26/26 infrared) and "
+                         "--ref-modality ir has none for squirrel (0/30), so "
+                         "the cells cover different classes unless pinned. "
+                         "The 8 classes with both are bobcat cat coyote deer "
+                         "dog fox rabbit raccoon.")
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -95,18 +106,35 @@ def main():
     if not ref or not qry:
         sys.exit("missing reference or query images -- run download_cct_images.py first")
 
-    if args.ref_colour_only:
+    if args.classes:
+        want = set(args.classes)
+        bad = want - {r["species"] for r in rows}
+        if bad:
+            sys.exit(f"--classes: not in the test set: {sorted(bad)}")
+        ref = [r for r in ref if r["species"] in want]
+        qry = [r for r in qry if r["species"] in want]
+        print(f"--classes: {len(want)} species, {len(ref)} references, "
+              f"{len(qry)} queries")
+
+    if args.ref_modality != "any":
         if not ir_flag:
-            sys.exit("--ref-colour-only needs ir_flags.csv: run scripts/tag_ir.py")
-        kept = [r for r in ref if ir_flag.get(r["image_id"]) == "colour"]
+            sys.exit("--ref-modality needs ir_flags.csv: run scripts/tag_ir.py")
+        kept = [r for r in ref
+                if ir_flag.get(r["image_id"]) == args.ref_modality]
         lost = sorted({r["species"] for r in ref} - {r["species"] for r in kept})
-        print(f"--ref-colour-only: {len(kept)}/{len(ref)} references kept")
+        print(f"--ref-modality {args.ref_modality}: "
+              f"{len(kept)}/{len(ref)} references kept")
         if lost:
-            print("   classes with NO colour reference, dropped: " + ", ".join(lost))
+            # Not an error: it is the measurement. Some classes simply have no
+            # reference of one modality, and that is reportable in itself.
+            print(f"   NO {args.ref_modality} reference for: " + ", ".join(lost)
+                  + "  -> dropped, with their queries")
             qry = [r for r in qry if r["species"] not in lost]
-            print(f"   queries now {len(qry)} over "
+            print(f"   now {len(qry)} queries over "
                   f"{len({r['species'] for r in qry})} classes")
         ref = kept
+        if not ref:
+            sys.exit(f"no {args.ref_modality} references at all")
 
     paths = [r["path"] for r in rows]
     names = args.names or [os.path.splitext(os.path.basename(m))[0] for m in args.models]

@@ -2063,14 +2063,42 @@ timestamp column disagrees, which is itself a number for the report.
 `run_eval.py` now prefers that file, says so, and warns loudly when it is
 missing. `--ir-flags ''` forces the old behaviour for comparison.
 
-**`--ref-colour-only`** enforces section 3's rule ("main-result references must
-be daytime only") on the pixels rather than on the timestamp. It is reported
-*beside* the 11-class number and never instead of it, because opossum (30/30)
-and skunk (26/26) have no colour reference at all, so the flag silently becomes
-a 9-class task; it prints the dropped classes and drops their queries too.
-Running both is the honest presentation: the 11-class number has contaminated
-references, the 9-class number has clean ones, and the gap between them is a
-measurement of the contamination.
+### The infrared reference pool is a factor to study, not a defect
+
+Recorded as a defect above, and that framing was wrong -- Pete caught it.
+**One-shot puts no condition on the reference image**, so an infrared reference
+is a perfectly legitimate reference. Section 3's "references must be daytime
+only" is a rule *this project invented* to make sure a day-to-night shift
+existed in the test; it is not a requirement of the task, of the dataset, or of
+anything the professor asked for. Nothing about the test set is broken. What is
+true is narrower: the condition we believed we were measuring (colour reference
+against IR query) is not the condition the pool actually delivers.
+
+**So the reference's modality becomes an experimental factor, and crossing it
+with the query's gives a 2x2** -- which is a better analysis than restricting
+the pool, and exactly the kind of strength-and-weakness breakdown that earns
+the marks:
+
+| reference | query | what that cell measures |
+|---|---|---|
+| colour | colour | no modality shift: the easy case |
+| **colour** | **IR** | the day-to-night shift section 3 was after |
+| IR | IR | matched night: is IR *itself* hard, or only the crossing? |
+| **IR** | **colour** | the shift in reverse |
+
+That last cell is the one no plan had, and it separates two explanations that
+"night is hard" cannot: if colour->IR and IR->colour are both bad while
+IR->IR is fine, the cost is **crossing** modalities; if everything involving IR
+is bad, the cost is **IR itself** (less texture, no colour, IR hotspots).
+
+`--ref-modality {any,colour,ir}` selects the reference pool, `any` being the
+main result, and `--classes` pins the species so the cells are comparable.
+They are not comparable otherwise: **opossum and skunk have no colour
+reference** (30/30 and 26/26 IR) and **squirrel has no IR reference** (0/30),
+so the 2x2 can only be run on the **8 classes that have both** -- bobcat, cat,
+coyote, deer, dog, fox, rabbit, raccoon. Those three exclusions are themselves
+a result: for opossum and skunk this test set cannot pose a day-to-night
+question at all, and for squirrel it cannot pose a night one.
 
 ### Revised order for the last two days
 
