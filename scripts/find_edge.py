@@ -79,6 +79,16 @@ def main():
     ap.add_argument("--seed", type=int, default=0,
                     help="must match the run that built the caches for the "
                          "numbers to line up with the main table")
+    ap.add_argument("--classes", nargs="*", default=None,
+                    help="Restrict to these species, which is what makes an "
+                         "ENVIRONMENT claim clean. The colour/infrared axis is "
+                         "confounded with species -- squirrel is 1.3% infrared "
+                         "and raccoon 99.7% -- so 'C is better on colour "
+                         "images' partly restates 'C is better on squirrel'. "
+                         "Restricting to the species that have both modalities "
+                         "in quantity (bobcat cat coyote deer rabbit, the five "
+                         "CLAUDE.md section 5 names for exactly this reason) "
+                         "removes the confound and leaves the environment.")
     ap.add_argument("--min-n", type=int, default=100,
                     help="skip slices with fewer queries than this")
     ap.add_argument("--pairs", action="store_true",
@@ -96,6 +106,14 @@ def main():
     idx = {r["image_id"]: i for i, r in enumerate(rows)}
     ref = [r for r in rows if r["split"] == "reference_candidate"]
     qry = [r for r in rows if r["split"] == "query"]
+    if a.classes:
+        want = set(a.classes)
+        bad = want - set(r["species"] for r in rows)
+        if bad:
+            sys.exit("--classes: not in the test set: %s" % sorted(bad))
+        ref = [r for r in ref if r["species"] in want]
+        qry = [r for r in qry if r["species"] in want]
+        print("--classes: %d species" % len(want))
     print("%d references, %d queries" % (len(ref), len(qry)))
 
     ir = load_flags(a.ir_flags, "ir")
