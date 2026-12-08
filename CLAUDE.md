@@ -1459,7 +1459,9 @@ python scripts/extract_frames.py --clip-dir data/clips --out-dir data/frames_div
 ```
 
 Extracted 8 Dec 2026: **11,256 frames from 1,407 clips, 0 failures**, 448 MB
-as `deliver/for_aprime/frames_div.tar`. Measured against Art's bundle:
+as **`data/frames_div.tar`**. It lives under `data/`, not under `deliver/`,
+because `deliver/` is for bundles handed to a teammate and this one is an input
+to an experiment Task 1 runs itself. Measured against Art's bundle:
 
 | | Art's | ours, `data/frames_div` |
 |---|---|---|
