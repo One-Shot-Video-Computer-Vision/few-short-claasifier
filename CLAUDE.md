@@ -1422,6 +1422,100 @@ mechanistic rather than a bare negative:
   (section 11.5). C's and A''s one-shot numbers must come from person 4's
   `src/run_experiments.py`, which reads the raw checkpoints directly.
 
+### The data-diversity experiment, designed and launched 8 Dec 2026
+
+With the clip-identity shortcut refuted, the fine-tuning **data** is the only
+named suspect left for the damage both methods take. This run tests it, using
+DINO rather than DoRA, and the design choices below are the whole point --
+getting any of them wrong makes the result unreadable.
+
+**Why DINO is the instrument.** A' collapsed hardest of anything measured
+(effective rank 6.7 = 23% of A, -16.5 pp and still falling), so it is the most
+sensitive detector of a change in the data; and at 0.158 s/step it is 10x
+cheaper than DoRA. If 2.3x the scene diversity does not help DINO at all, it is
+very unlikely to rescue C.
+
+**`data/frames` is the wrong set to use, which was only visible once measured:**
+
+| | Art's (what A' used) | ours, `data/frames` |
+|---|---|---|
+| frames | 4,286 | 23,134 (5.4x) |
+| **distinct clips** | **600** | **419 (0.70x)** |
+| frames per clip | 7.1 | **55.2 (7.8x)** |
+| short side, median | 288 | 360 |
+
+So our existing frame bundle has *more frames from fewer scenes*, at a higher
+resolution. Three factors move at once and two of them in opposite directions,
+so that comparison could not be interpreted. For a self-supervised objective it
+is the number of distinct scenes that supplies diversity; 55 frames of one clip
+are near-duplicates.
+
+**The set actually used is extracted fresh from all 1,408 of our clips**, one
+window of 8 frames each, long side capped at 512 so the short side lands on
+Art's median of 288:
+
+```
+python scripts/extract_frames.py --clip-dir data/clips --out-dir data/frames_div   --num-frames 8 --windows-per-clip 1 --step-between-clips 30   --max-side 512 --jpeg-quality 90
+```
+
+Extracted 8 Dec 2026: **11,256 frames from 1,407 clips, 0 failures**, 448 MB
+as `deliver/for_aprime/frames_div.tar`. Measured against Art's bundle:
+
+| | Art's | ours, `data/frames_div` |
+|---|---|---|
+| **distinct clips** | 600 | **1,407 (2.35x)** -- the one factor |
+| frames | 4,286 | **11,256** |
+| frames per clip | 7.1 | **8.0** (matched to 13%) |
+| short side, median | 288 | **288** (matched) |
+| KB per file, median | 38 | **40** (matched) |
+| species | 10 (incl. wolf, rodent) | 8 |
+
+Per species: fox 1848, raccoon 1816, dog 1784, deer 1736, squirrel 1712,
+bobcat 1632, rabbit 448, cat 280. **More balanced than Art's**, whose `cat` had
+only 28 frames against our 280.
+
+At batch 8 that is **1,407 steps per epoch**, so `--epochs 11` gives 15,477
+steps with warmup 1,407/15,477 = **9.09%** against A''s 535/5,885 = **9.09%**:
+identical, which is the whole reason for choosing 11. Epoch 2 (4,221 steps) and
+epoch 4 (7,035) bracket A''s final 5,885. Cost at A''s measured 0.158 s/step:
+**~41 min**.
+
+Only 202 of 1,350 YouTube videos overlap between the two bundles (15%), so
+these are genuinely new scenes rather than the same ones sampled more densely.
+
+**No `--cuts_csv`, and that is correct rather than a shortcut.** The cut filter
+exists because DoRA tracks objects across the frames of a window and a shot
+change breaks the tracking. **DINO sees one image at a time and never relates
+two frames**, so a cut inside a window is meaningless to it. (It also could not
+be applied: `outputs/scene_cuts_cap250.csv` covers 429 clips, not 1,408, and
+scanning 47 h of video would cost more than the run.)
+
+**`--epochs 11`, not 4, and the reason is the warmup fraction.** 11,264 frames
+at batch 8 is 1,408 steps per epoch, so 4 epochs would be 5,632 steps -- the
+right budget -- but `--warmup_epochs 1` would then be **25%** of training
+against A''s 535/5,885 = **9.1%**. A longer warmup means a smaller total
+update, which means less damage, which would make the new data look better for
+a reason that has nothing to do with the data. At 11 epochs the warmup is
+1,408/15,488 = **9.1%**, identical, and epochs 2 (4,224 steps) and 4 (7,040)
+bracket A''s final 5,885. Epoch 10 (15,488 steps) additionally shows whether a
+larger budget on more diverse data behaves differently. Cost: ~41 min.
+
+**What it can and cannot establish.**
+
+| can | cannot |
+|---|---|
+| whether 2.3x scene diversity reduces the collapse | whether it would rescue **C** -- that needs DoRA on the 14 GB clip set, 2.7 h |
+| whether "the cause is the data" survives a direct test | separating scene count from the MammalNet-vs-camera-trap mismatch |
+
+**Confounds that remain, for the report:** our clips cover **8 species** against
+Art's 10 (ours has no wolf `coyote_proxy` and no `rodent`); and
+`--windows_per_clip 1` puts the window at frame 0, so ours samples the first 8 s
+of every segment while Art's 8-per-video spread covers more of each clip.
+
+**Honest prior**: a gain is likely but a win over A is not. 1,408 scenes is
+still about 900x below what DINO's recipe is designed for. The useful output is
+the *size and direction* of the effect, which closes the last open question.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed

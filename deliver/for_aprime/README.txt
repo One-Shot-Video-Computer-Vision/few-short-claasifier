@@ -100,3 +100,47 @@ IF YOU DROP FRAMES WITHOUT AN ANIMAL
   CLAUDE.md section 6 asks for the count. Record how many and from which
   classes and send it back, because it goes in the report -- and tell us,
   because dropping frames breaks the match with C unless C is retrained too.
+
+==========================================================================
+SECOND BUNDLE: frames_div.tar -- the data-diversity test (8 Dec 2026)
+==========================================================================
+  frames_div.tar   448 MB, 11,256 JPEGs from 1,407 clips, same ImageFolder
+                   layout, 8 species
+
+WHY A SECOND BUNDLE
+  A' (on frames_art.tar) collapsed harder than any DoRA run: effective rank
+  6.7 against model A's 28.9, and 17.1% k-NN macro against A's 33.6%. With the
+  clip-identity shortcut refuted, the fine-tuning DATA is the only named
+  suspect left. This bundle tests it by changing ONE thing: the number of
+  distinct scenes.
+
+                        frames_art.tar      frames_div.tar
+  distinct clips        600                 1,407   <-- 2.35x, the one factor
+  frames                4,286               11,256
+  frames per clip       7.1                 8.0     <-- matched
+  short side (median)   288                 288     <-- matched
+  KB per file           38                  40      <-- matched
+
+  Only 202 of 1,350 YouTube videos overlap between the two bundles (15%), so
+  these are new scenes, not the same ones sampled more densely.
+
+RUN IT WITH --epochs 11, NOT 4
+  11,256 / 8 = 1,407 steps per epoch. 4 epochs would be the matching 5,632-step
+  budget, but --warmup_epochs 1 would then be 25% of training against A's 9.1%,
+  and a longer warmup means a smaller total update, which would make this
+  bundle look better for a reason that has nothing to do with the data. At 11
+  epochs the warmup is 1,407/15,477 = 9.09%, identical to A'. Compare at epoch
+  2 (4,221 steps) and epoch 4 (7,035), which bracket A's final 5,885.
+
+  Everything else is unchanged from the A' command above.
+
+NO --cuts_csv, AND THAT IS CORRECT
+  The cut filter exists because DoRA tracks objects across the frames of a
+  window and a shot change breaks the tracking. DINO sees one image at a time
+  and never relates two frames, so a cut inside a window means nothing to it.
+
+CONFOUNDS THAT REMAIN, FOR THE REPORT
+  - 8 species here against Art's 10: no wolf (coyote_proxy) and no rodent.
+  - windows_per_clip 1 puts the window at frame 0, so this bundle samples the
+    first 8 s of every segment, while Art's 8-per-video spread covers more of
+    each clip.
