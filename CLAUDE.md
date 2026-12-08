@@ -2007,3 +2007,79 @@ proportion, and which of the obvious explanations is wrong".
   so those two classes have no day-to-night shift. Section 3's "references must
   be daytime only" does not hold as built.
 - **No seed repeats anywhere.** Every number in this file is a single run.
+
+### What the professor said, 8 Dec 2026, and what it changes
+
+Reported by Pete after speaking to her: **the method does not have to work in
+every situation; analysing its strengths and weaknesses can earn extra marks.**
+
+That re-ranks the remaining work, because it is the one thing this project
+already has in quantity. The negative headline stops being a problem to be
+fixed before the deadline and becomes the subject of the report:
+
+| was the plan | is now the plan |
+|---|---|
+| C1 (DoRA + grayscale) is "the only remaining shot at C > A", worth 80 min of the last evening | **optional.** One more ablation row, not a rescue. Run it if the GPU is free, ignore it if not |
+| the negative result is a risk to be hedged | **the negative result is the deliverable**, and the mechanism table is the argument |
+| one-shot is needed to fill a hole in the tables | **one-shot is needed because the strengths and weaknesses must be stated on the project's own metric**, not on a proxy |
+
+**What "strengths and weaknesses" means concretely here, and all of it is one
+command.** `run_eval.py` already breaks every model down by species group
+(seen / relative / unseen in the fine-tuning video), by class, and by day
+versus night, over 200 random reference draws. Nobody has ever run it on a
+fine-tuned model. The interesting questions it answers are exactly the ones
+worth marks:
+
+- does fine-tuning help the **species the video contained** and hurt the rest?
+  A's seen/unseen split (18.5 / 27.1 at k=1) is class difficulty only, since A
+  saw no video; for C the same split is an actual treatment effect.
+- does it help on **infrared** queries, where ImageNet features have least to
+  say, even while losing overall?
+- which **classes** move, and is the variance (coyote +/- 19.4 across draws)
+  large enough to swallow the mean difference?
+
+A model that loses 3 pp overall while gaining on, say, unseen classes or IR
+queries is a far better report than one that loses 3 pp uniformly -- and
+either way the answer is a measurement, not a hedge.
+
+### The day/night axis was being measured off the wrong column (fixed)
+
+`run_eval.py` tagged day and night from the manifest's `night_by_time`, which
+this file already records as unreliable: all 326 reference candidates are
+flagged daytime and 162 of them (49.7%) are infrared, and some CCT cameras
+store 12:38 AM as hour 12. Since day/night is one of the three domain shifts in
+section 1, a breakdown built on that column reports the wrong axis -- which
+matters more now that the breakdowns are what earn marks.
+
+**`scripts/tag_ir.py`** tags every downloaded image from its pixels: IR when
+the **99th percentile** of the per-pixel channel spread (max channel minus min)
+is <= 8. The percentile rather than the mean because JPEG chroma noise and
+coloured timestamp banners put a few coloured pixels in otherwise grey frames.
+It writes `outputs/testset/ir_flags.csv` and **leaves the locked manifest
+untouched** -- it adds a column, it does not change which images are in the
+test set -- and prints the per-split and per-class IR rate plus how often the
+timestamp column disagrees, which is itself a number for the report.
+
+`run_eval.py` now prefers that file, says so, and warns loudly when it is
+missing. `--ir-flags ''` forces the old behaviour for comparison.
+
+**`--ref-colour-only`** enforces section 3's rule ("main-result references must
+be daytime only") on the pixels rather than on the timestamp. It is reported
+*beside* the 11-class number and never instead of it, because opossum (30/30)
+and skunk (26/26) have no colour reference at all, so the flag silently becomes
+a 9-class task; it prints the dropped classes and drops their queries too.
+Running both is the honest presentation: the 11-class number has contaminated
+references, the 9-class number has clean ones, and the gap between them is a
+measurement of the contamination.
+
+### Revised order for the last two days
+
+| # | item | cost | why |
+|---|---|---|---|
+| **1** | `scripts/tag_ir.py` on query + reference, then **A1** with the breakdowns | **40 min** | the metric and the axes the report is built on |
+| **2** | the strengths-and-weaknesses section, from A1's per-group and per-class output plus the six-line mechanism table | 2 h | what the extra marks are for |
+| 3 | A4, send person 4 the checkpoints | 5 min | unblocks them |
+| 4 | B1-B3, the demo and five classmates' feedback | 3 h + waiting | 5 separate marks, and it waits on other people |
+| 5 | A2 slides, A3 report | 5-6 h | required |
+| 6 | C2 attention maps, C3 t-SNE | 35 min | figures that show a weakness rather than assert it |
+| 7 | C1 DoRA + grayscale | 80 min | one more ablation row; no longer load-bearing |

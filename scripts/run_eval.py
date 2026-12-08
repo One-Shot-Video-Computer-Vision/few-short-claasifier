@@ -17,6 +17,14 @@ from cvdora.features import load_backbone, extract_features
 from cvdora.oneshot import repeated_oneshot, format_report, SPECIES_GROUP
 
 
+def load_ir(path):
+    """image_id -> 'ir' / 'colour', from scripts/tag_ir.py. {} if not built."""
+    if not path or not os.path.exists(path):
+        return {}
+    return {r["image_id"]: ("ir" if r["ir"] == "1" else "colour")
+            for r in csv.DictReader(open(path, encoding="utf-8"))}
+
+
 def load_manifest(path, image_root):
     rows = []
     for r in csv.DictReader(open(path, encoding="utf-8")):
@@ -36,6 +44,11 @@ def main():
     ap.add_argument("--names", nargs="*", default=None)
     ap.add_argument("--out-dir", default="outputs/results")
     ap.add_argument("--feature-dir", default="outputs/features")
+    ap.add_argument("--ir-flags", default="outputs/testset/ir_flags.csv",
+                    help="from scripts/tag_ir.py. Used for the day/night axis "
+                         "in place of the manifest's night_by_time, which is "
+                         "wrong for 49.7%% of the reference pool (measured "
+                         "8 Dec 2026). Pass '' to force the timestamp column.")
     ap.add_argument("--k", type=int, nargs="+", default=[1, 5])
     ap.add_argument("--draws", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
@@ -46,12 +59,31 @@ def main():
     ap.add_argument("--num-workers", type=int,
                     default=min(8, (os.cpu_count() or 2)))
     ap.add_argument("--refresh", action="store_true")
+    ap.add_argument("--ref-colour-only", action="store_true",
+                    help="Draw references only from images measured as colour. "
+                         "CLAUDE.md section 3 requires daytime references, or "
+                         "the day/night shift disappears -- but 49.7%% of the "
+                         "reference pool is infrared despite every row being "
+                         "flagged daytime. This enforces the rule on the "
+                         "pixels. It drops any class with no colour reference "
+                         "(opossum 30/30 and skunk 26/26 are entirely IR), so "
+                         "it changes the task to fewer classes: report it "
+                         "beside the 11-class number, not instead of it.")
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
     os.makedirs(args.feature_dir, exist_ok=True)
 
     rows = load_manifest(args.manifest, args.image_root)
+    ir_flag = load_ir(args.ir_flags)
+    if ir_flag:
+        n = sum(1 for r in rows if r["image_id"] in ir_flag)
+        print(f"day/night from measured infrared: {len(ir_flag)} tagged, "
+              f"{n}/{len(rows)} of the images in use")
+    else:
+        print("!! no ir_flags.csv -- day/night falls back to the timestamp "
+              "column, which is wrong for 49.7% of the reference pool. "
+              "Run scripts/tag_ir.py first.")
     by_split = defaultdict(list)
     for r in rows:
         by_split[r["split"]].append(r)
@@ -62,6 +94,19 @@ def main():
     qry = by_split["query"]
     if not ref or not qry:
         sys.exit("missing reference or query images -- run download_cct_images.py first")
+
+    if args.ref_colour_only:
+        if not ir_flag:
+            sys.exit("--ref-colour-only needs ir_flags.csv: run scripts/tag_ir.py")
+        kept = [r for r in ref if ir_flag.get(r["image_id"]) == "colour"]
+        lost = sorted({r["species"] for r in ref} - {r["species"] for r in kept})
+        print(f"--ref-colour-only: {len(kept)}/{len(ref)} references kept")
+        if lost:
+            print("   classes with NO colour reference, dropped: " + ", ".join(lost))
+            qry = [r for r in qry if r["species"] not in lost]
+            print(f"   queries now {len(qry)} over "
+                  f"{len({r['species'] for r in qry})} classes")
+        ref = kept
 
     paths = [r["path"] for r in rows]
     names = args.names or [os.path.splitext(os.path.basename(m))[0] for m in args.models]
@@ -93,9 +138,18 @@ def main():
         qi = [idx[r["image_id"]] for r in qry]
         rf, rl = feats[ri], [r["species"] for r in ref]
         qf, ql = feats[qi], [r["species"] for r in qry]
-        tags = {"daynight": np.array(
-            ["night" if r["night_by_time"] == "1" else
-             ("day" if r["night_by_time"] == "0" else "") for r in qry])}
+        # Day/night comes from the PIXELS when tag_ir.py has been run. The
+        # manifest's night_by_time is a timestamp and it is wrong: all 326
+        # reference candidates are flagged daytime while 49.7% are infrared,
+        # and some cameras store 12:38 AM as hour 12. Reporting a day/night
+        # breakdown off that column would be reporting the wrong axis.
+        if ir_flag:
+            tags = {"daynight": np.array([ir_flag.get(r["image_id"], "")
+                                          for r in qry])}
+        else:
+            tags = {"daynight": np.array(
+                ["night" if r["night_by_time"] == "1" else
+                 ("day" if r["night_by_time"] == "0" else "") for r in qry])}
 
         summary[name] = {}
         for k in args.k:
@@ -110,16 +164,20 @@ def main():
 
     # ---- comparison table ---------------------------------------------------
     print("\n" + "=" * 74)
+    GROUPS = ["seen", "relative", "unseen"]
+    DN = ["colour", "ir"] if ir_flag else ["day", "night"]
     print(f"{'model':24s}" + "".join(f"{'k=%d'%k:>12s}" for k in args.k)
-          + f"{'seen':>9s}{'unseen':>9s}")
+          + "".join(f"{g:>9s}" for g in GROUPS + DN))
     for name, d in summary.items():
         line = f"{name:24s}"
         for k in args.k:
             t = d[f"k{k}"]["top1"]
             line += f"{t['mean']*100:7.1f}+-{t['std']*100:<4.1f}"
-        g = d[f"k{args.k[0]}"]["per_group"]
-        line += f"{g.get('seen',{}).get('mean',float('nan'))*100:9.1f}"
-        line += f"{g.get('unseen',{}).get('mean',float('nan'))*100:9.1f}"
+        res = d[f"k{args.k[0]}"]
+        for key, src in ((g, "per_group") for g in GROUPS):
+            line += f"{res.get(src,{}).get(key,{}).get('mean',float('nan'))*100:9.1f}"
+        for key in DN:
+            line += f"{res.get('per_tag',{}).get('daynight',{}).get(key,{}).get('mean',float('nan'))*100:9.1f}"
         print(line)
     print("=" * 74)
     json.dump(summary, open(os.path.join(args.out_dir, "summary.json"), "w"), indent=1)
