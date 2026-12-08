@@ -1843,3 +1843,126 @@ Where DINO got to, by intervention:
   small decay but a `nan`, which is visible in the per-epoch loss, so that is
   what to watch. Record in the report that C's init was itself trained at
   fp32 (`use_fp16: false` in Meta's `args.txt`).
+
+---
+
+## 14. Plan to the deadline (written 8 Dec 2026, deadline 10 Dec)
+
+### The biggest hole: the project's own metric is unmeasured
+
+Roughly 60 checkpoints have been scored, and **every one of those numbers is
+the k-NN proxy**. The research question is about **one-shot with one reference
+per species**, and no fine-tuned model has ever been scored on it.
+
+| | k-NN proxy | **one-shot, the real metric** |
+|---|---|---|
+| A | 33.6% / 35.1% | **19.1% +/- 3.1** (200 reference draws) |
+| C, A' | complete | **nothing** |
+
+They are different tasks -- 65 bank images per class against exactly one
+reference -- so **the ranking is not guaranteed to carry over**. Nothing in the
+report or the slides should be written before A1 below has run.
+
+### A. Required: the submission is incomplete without these
+
+| # | item | owner | cost | state |
+|---|---|---|---|---|
+| **A1** | **one-shot on A, C (L@0, L@1), A' (AG@0)** | Pete / person 5 | **30 min** | not done |
+| A2 | slides (section 8 lists what must change) | team | 3-4 h | not started |
+| A3 | report, from `outputs/results/ablations.md` + `REPORT.md` | team | 2-3 h | material ready |
+| A4 | send person 4 the checkpoint paths | Pete | **5 min** | not done |
+
+**A1** is one command once the query and reference images are fetched:
+
+```
+python scripts/fetch_testset_images.py --split query --require
+python scripts/fetch_testset_images.py --split reference_candidate --require
+python scripts/run_eval.py --models <A> <C@0> <C@1> <AG@0> \
+    --names A C_lpft_ep0 C_lpft_ep1 Aprime_AG0 \
+    --k 1 5 --draws 200 --seed 0 --feature-dir <on Drive>
+```
+
+**A must reproduce 19.1% +/- 3.1 at k=1.** If it does not, stop and fix that
+before reading any other row.
+
+**A4**, the three files to hand over (person 4's `src/extract.py` reads raw
+DoRA/DINO checkpoints directly, so `export_backbone.py` is optional):
+
+```
+MyDrive/cv/C_lpft_s2/checkpoint0000.pth          model C, best on validation
+MyDrive/cv/C_lpft_s2/checkpoint0001.pth          C alternative, ties A at k=20
+MyDrive/cv/Aart_gray_lpft_s2/checkpoint0000.pth  model A'
+```
+
+### B. The 5 bonus points: start first, because it waits on other people
+
+The professor offers up to 5 marks for letting classmates try a demo and
+**acting on their feedback** -- 1 mark per person, and it must be visible that
+the demo changed, not merely that opinions were collected.
+
+| # | item | cost |
+|---|---|---|
+| B1 | build the demo: static HTML, precomputed 384-dim features + thumbnails, cosine in JS, so the link never dies | 2 h |
+| B2 | five classmates try it, collect feedback | waiting on them |
+| B3 | **change the demo in response**, and record before/after | 1 h |
+
+### C. If there is time, in order of value
+
+| # | item | cost | what it buys |
+|---|---|---|---|
+| C1 | **DoRA + freeze 0-8 + LP-FT + `--grayscale_prob 0.6`** on Art's clips | 80 min | the only remaining shot at **C > A**, which would flip the research question to "yes" |
+| C2 | `scripts/attention_maps.py --models A... C...` | 15 min | the before/after figure section 11.9 asked for |
+| C3 | t-SNE A vs C (person 4's `src/tsne.py`) | 20 min | a slide figure |
+| C4 | person 3 reruns DINO from `deliver/for_aprime/CLAUDE.md` | theirs | an independent repeat |
+
+C1 is worth running because DoRA's LP-FT already sits **0.1 pp** from A at
+k=20 (L@1 35.0 against 35.1) and grayscale was worth **+0.8 pp** on DINO over
+Art's frames (31.6 -> 32.4). It has never been tried on DoRA.
+
+### Schedule
+
+| when | what |
+|---|---|
+| **8 Dec, evening** | A1 (30 min), A4 (5 min), then leave C1 running (80 min); build B1 while the GPU is busy |
+| **9 Dec, morning** | B2 out to five people; C2 and C3; start A2 |
+| **9 Dec, afternoon** | A2 and A3; collect feedback as it arrives |
+| **10 Dec, morning** | B3, proofread, submit |
+
+### The spine of the write-up
+
+**The answer has two parts and both must be reported.**
+
+| question | answer |
+|---|---|
+| Does fine-tuning DoRA on unlabelled wildlife video improve one-shot camera-trap classification under domain shift? | **No.** The best configuration is 0.1 pp below A at k=20 and the plateau rules out training longer. |
+| Is the video method better than the image method, on identical data from an identical init at an identical budget? | **Yes, substantially: +9.0 pp** and 3x the surviving effective rank. |
+
+The first alone says "video does not help" while hiding that the alternative is
+far worse. The second alone claims a win on a task where neither method beats
+doing nothing.
+
+**And the negative half is mechanistic, not bare.** Each line was measured
+separately:
+
+| mechanism | evidence | size |
+|---|---|---|
+| blocks 0-8 overwritten | freeze9 vs run 1 | **+9.3 pp** recovered |
+| the 65,536-dim head starts random | LP-FT vs freeze9 | **+2.2 pp** |
+| greyscale rate mismatched (20% train vs 62% test) | `--grayscale_prob 0.6` | **+2.2 pp** at the peak |
+| clip-identity shortcut | A' vs run 1 | **refuted** |
+| number of distinct scenes | AG vs G | **tied -- it stops mattering once the other remedies are in** |
+| effective rank / `mean cos` as health metrics | five dissociations | **neither measures usefulness** |
+
+The first three account for **79%** of the degradation, which is the result
+worth presenting: not "fine-tuning failed" but "here is what fails, in what
+proportion, and which of the obvious explanations is wrong".
+
+### Three risks to state in the report
+
+- **One-shot may rank the models differently from the k-NN proxy**, because it
+  is a different task. Measure before writing (A1).
+- **The reference pool is 49.7% infrared** despite every row being flagged
+  `night_by_time = False`; opossum and skunk have no colour reference at all,
+  so those two classes have no day-to-night shift. Section 3's "references must
+  be daytime only" does not hold as built.
+- **No seed repeats anywhere.** Every number in this file is a single run.
