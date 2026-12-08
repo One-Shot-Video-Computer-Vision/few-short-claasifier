@@ -3,7 +3,19 @@
 Read this before running anything. Every number here was measured on real
 files, not estimated, and the dates say when. Deadline **10 Dec 2026**.
 
-If you open this folder in Claude Code, this file is loaded automatically.
+Save it as `CLAUDE.md` in whatever folder you work in and Claude Code will
+load it automatically.
+
+### Before you start: two things you need that are not in this file
+
+| | where |
+|---|---|
+| **the code** | `git clone -b task1b-training https://github.com/One-Shot-Video-Computer-Vision/few-short-claasifier.git` -- public, no access needed |
+| **the training frames**, `frames_art.tar`, 139 MB | **ask Pete.** It is deliberately NOT in git (`.gitignore` excludes `deliver/*/*.tar`), so cloning will not give it to you. It lives at `MyDrive/cv/frames_art.tar` on his Drive |
+
+You also need a **Colab GPU session**; a T4 is enough (the whole run peaks at
+2.5 GiB and takes 14 minutes). Every path below assumes Colab, so adjust
+`/content/...` if you run elsewhere.
 
 ---
 
@@ -185,18 +197,31 @@ No dataset patch is needed: `main_dino.py` line 145 is
 
 ### Setup
 
+In Colab, mount Drive first (`from google.colab import drive;
+drive.mount('/content/drive')`), then:
+
 ```
-REPO=/content/repo; DINO=/content/dino
+REPO=/content/repo
+DINO=/content/dino
+DRIVE=/content/drive/MyDrive/cv          # your own Drive; outputs go here
 git clone -b task1b-training https://github.com/One-Shot-Video-Computer-Vision/few-short-claasifier.git $REPO
 git clone https://github.com/facebookresearch/dino.git $DINO
 cd $REPO && python scripts/patch_dino.py --dino-dir $DINO
 cd $REPO && python scripts/fetch_checkpoints.py --models A_dino_imagenet
-mkdir -p /content/frames && tar -xf /content/drive/MyDrive/cv/frames_art.tar -C /content/frames
+mkdir -p /content/frames && tar -xf $DRIVE/frames_art.tar -C /content/frames
 ```
 
-Check the printed line says all seven edits applied, and assert the frame count
-(**4,286** for Art, **11,256** for ours) before spending GPU time. A truncated
-upload is the failure you want to catch here, not an hour later.
+Upload `frames_art.tar` to `$DRIVE` once; it stays there, so a dropped session
+only has to untar again.
+
+Check the printed line says all seven edits applied, and **assert the frame
+count is 4,286** before spending GPU time:
+
+```
+python -c "import os; n=sum(1 for _,_,f in os.walk('/content/frames') for x in f if x.endswith('.jpg')); assert n==4286, n; print(n,'frames OK')"
+```
+
+A truncated upload is the failure you want to catch here, not an hour later.
 
 ### Stage 1, warm the head (LP)
 
@@ -258,12 +283,28 @@ froze 112/158 student tensors (patch embed + blocks 0..8)
 
 ### Measure
 
-```
-cd $REPO && python scripts/fetch_testset_images.py --split validation --require
-cd $REPO && python scripts/knn_sanity.py \
-    --models checkpoints/A_dino_imagenet.pth $DRIVE/myrun_s2/checkpoint00*.pth \
-    --names A M@0 M@1 M@2 ... --k 10 20 --feature-dir $DRIVE/features
-cd $REPO && python scripts/feature_health.py --feature-dir $DRIVE/features
+`--names` has to line up with `--models` one for one, so build both lists
+rather than typing them:
+
+```python
+import os, glob
+REPO, DRIVE = '/content/repo', '/content/drive/MyDrive/cv'
+S2 = DRIVE + '/myrun_s2'
+A  = REPO + '/checkpoints/A_dino_imagenet.pth'
+
+!cd {REPO} && python scripts/fetch_testset_images.py --split validation --require
+n = sum(len(f) for _, _, f in os.walk(REPO + '/data/cct_images/validation'))
+assert n >= 1600, f'only {n}/1628 validation images -- stop'
+
+ck = sorted(glob.glob(S2 + '/checkpoint0???.pth'))
+assert ck, f'no checkpoints in {S2}'
+M = ' '.join([A] + ck)
+N = ' '.join(['A'] + ['M@%d' % int(os.path.basename(c)[10:14]) for c in ck])
+print(N)
+
+!cd {REPO} && python scripts/knn_sanity.py --models {M} --names {N} \
+    --k 10 20 --feature-dir {DRIVE}/features
+!cd {REPO} && python scripts/feature_health.py --feature-dir {DRIVE}/features
 ```
 
 **A must score 33.6% at k=10 and 35.1% at k=20.** If it does not, something is
@@ -308,8 +349,8 @@ session and re-extracting is 15 minutes.
 
 | bundle | file | images | classes | distinct clips | notes |
 |---|---|---|---|---|---|
-| **Art's** (what A' used) | `deliver/for_aprime/frames_art.tar`, 139 MB | **4,286** | 10 | 600 | `coyote_proxy` is **wolf**, `rabbit_proxy` is **hare** -- say so if you write those rows up |
-| ours | `data/frames_div.tar`, 448 MB | **11,256** | 8 | **1,407** | 87% of its scenes are ones Art's bundle does not have |
+| **Art's -- yours** | `frames_art.tar`, 139 MB, **from Pete's Drive, not from git** | **4,286** | 10 | 600 | `coyote_proxy` is **wolf**, `rabbit_proxy` is **hare** -- say so if you write those rows up |
+| ours | `frames_div.tar`, 448 MB, in our repo's `data/` (gitignored) | **11,256** | 8 | **1,407** | **not yours to train on**, see section 10 |
 
 Both come from MammalNet trimmed segments. Frames per clip (7.1 vs 8.0), short
 side (288 median) and file size (38 vs 40 KB) are matched, so **scene count is
@@ -390,17 +431,27 @@ folder.
 
 ---
 
-## This folder
+## 11. Checklist, and where to ask
 
-| file | what |
-|---|---|
-| `CLAUDE.md` | **this file -- the only document you need** |
-| `frames_art.tar` | 139 MB, 4,286 JPEGs, 10 classes, ImageFolder layout |
+Before the first GPU minute:
+
+- [ ] repo cloned on branch `task1b-training`
+- [ ] `frames_art.tar` from Pete, uploaded to your Drive, untarred to 4,286 JPEGs
+- [ ] `scripts/patch_dino.py` run, and its output lists **all seven** edits
+- [ ] `A_dino_imagenet.pth` fetched, 87 MB
+- [ ] Colab runtime set to GPU
+
+After stage 2:
+
+- [ ] **A scores 33.6% / 35.1%** in your own k-NN run -- if not, fix that first
+- [ ] best checkpoint identified on the **validation** cameras, not the test set
+- [ ] that one file's path sent back, plus the k-NN table for every epoch
+- [ ] if you dropped frames with no animal, the count per class (section 9)
 
 `coyote_proxy` is **wolf** and `rabbit_proxy` is **hare**, because MammalNet
 has neither coyote nor cottontail. Anyone writing those rows up must say so.
 
-Questions that this file does not answer are in the project's own `CLAUDE.md`
-at the repository root -- but it is 100 KB and almost none of it is about your
-task.
+Anything this file does not answer is in the project's own `CLAUDE.md` at the
+repository root -- but it is over 100 KB and almost none of it is about your
+task. Ask Pete before reading it.
 
