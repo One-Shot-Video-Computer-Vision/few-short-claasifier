@@ -9,6 +9,21 @@ Does fine-tuning **DoRA** (a video self-supervised ViT, ICLR 2024) on **unlabell
 **one-shot species classification** on camera-trap images under **domain shift**?
 
 - Domain shift studied: different camera / background, day vs night (IR, greyscale), near vs far animal.
+
+**Two different gaps in this project share the word "domain". Keep them apart;
+conflating them makes the results read as a contradiction.**
+
+| name used here | between | affects |
+|---|---|---|
+| **test-time domain shift** | query images and the single reference image: other cameras, day vs night, near vs far | **A, A', B and C equally** -- every model is evaluated on the identical images |
+| **fine-tuning mismatch** | the MammalNet video we fine-tune on and the camera-trap images we test on | **only the models we fine-tune (C, A')**; A and B never saw MammalNet |
+
+The first is the research question. The second is a property of the training
+data and is why a fine-tuned model can score *below* the checkpoint it started
+from on a test set both are scored on. A sits where ImageNet left it; C took
+6,000 steps toward MammalNet. Fine-tuning helps only if MammalNet lies between
+ImageNet and camera traps, and hurts if it lies off to one side. Sections 13
+onward measure that it lies off to one side.
 - One-shot = 1 reference image per species, classify new images by nearest prototype. No classifier is trained.
 - The project originally targeted Thai orchard plants (see the old proposal PDF); it **switched to wildlife**.
   Plant-specific items (growth stage, orchard video) no longer apply.
@@ -836,15 +851,17 @@ Two mechanisms fit the shape, both verifiable in the code:
   immediately after. For the next 19 epochs the backbone is distilled toward a
   teacher whose head was noise to begin with. DINO's own recipe gives that head
   100+ epochs to become a usable target; we gave it 20.
-- **Catastrophic forgetting across a real domain gap.** MammalNet segments are
+- **Catastrophic forgetting across a real fine-tuning mismatch** (section 1:
+  this is the train-vs-test gap, not the test-time domain shift the project
+  studies, which is identical for every model). MammalNet segments are
   edited YouTube footage -- moving camera, close framing, following the animal.
   Caltech camera traps are static, often IR at night, with a small distant
   animal in clutter. Overwriting ImageNet features with the former is not
   obviously progress toward the latter.
 
 **Reportable either way, and A' is now the decisive experiment.** If DINO on the
-same frames also degrades, the finding is about the data and the domain gap, not
-about DoRA; if A' holds up, the finding is that DoRA's video objective loses to
+same frames also degrades, the finding is about the data and its mismatch with
+the test set, not about DoRA; if A' holds up, the finding is that DoRA's video objective loses to
 an image objective on identical data. Task 2 must be run and must be told this.
 
 **The headline number is still unmeasured.** `knn_sanity.py` is the proxy used
@@ -858,7 +875,7 @@ Next experiments, in order of value:
 2. One more 2.7 h run at `--lr 0.00005` (peak 1.56e-6, 10x lower) into a **new
    `--output_dir`**, since the same directory would resume the old run instead.
    If C then beats A, the result becomes "video helps when the fine-tuning is
-   gentle enough"; if it does not, the domain-gap reading is confirmed.
+   gentle enough"; if it does not, the fine-tuning-mismatch reading is confirmed.
 
 ### Why it got worse: measured, not guessed (7 Dec 2026)
 
@@ -1114,11 +1131,11 @@ outcomes, all reportable:
 |---|---|
 | **above 33.6%** | the random head was the cause, and video fine-tuning helps |
 | 29-33% | the head was part of it; the rest is data and domain |
-| at or below 28.4% | the head was not the cause -- the shortcut or the domain gap is |
+| at or below 28.4% | the head was not the cause -- the shortcut or the fine-tuning mismatch is |
 
 Expect the middle row. A warm head removes one of the four confounds (section
-"THIS RUN made it worse"), it does not add data, shrink the domain gap or
-remove the clip-identity shortcut.
+"THIS RUN made it worse"), it does not add data, shrink the gap between
+MammalNet and camera traps, or remove the clip-identity shortcut.
 
 ### LP-FT result, 8 Dec 2026: the middle row, and the damage now decomposes
 
@@ -1176,6 +1193,23 @@ are properties of the data, not of the configuration:
   the *same clip*, so background, lighting, camera and compression are shared
   and "which clip is this" satisfies the objective without representing the
   animal.
+- **Mismatch between MammalNet and camera traps**: edited YouTube footage --
+  moving camera, close framing, colour, the animal centred and large -- against
+  static traps that are often IR greyscale with a small distant animal in
+  clutter. Specialising toward the former is not a step toward the latter.
+
+**Neither is attributed yet, and the honest statement is that the remaining
+3.0 pp is unexplained.** Note what each available experiment can and cannot
+separate:
+
+| experiment | separates | does NOT separate |
+|---|---|---|
+| **A'** (DINO, same frames) | method (video objective) from data | size from mismatch |
+| more clips | size and redundancy | mismatch |
+| -- | -- | **mismatch cannot be tested directly**: it would need fine-tuning on camera-trap images, which section 5 forbids |
+
+So A' is the only one of the three that resolves a named alternative, which is
+the second reason it outranks a fourth C configuration.
 
 **Only new source clips can touch either, and this is the distinction that
 matters for the next run.** `--windows_per_clip 8` doubles the windows
