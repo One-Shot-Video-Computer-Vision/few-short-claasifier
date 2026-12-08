@@ -338,3 +338,61 @@ and instead the colour axis dominated while the size axis moved the other way.
   condition on the reference, so this is a factor we measured rather than a
   defect, but it means the intended "colour reference, infrared query"
   condition is not what the pool delivers.
+
+---
+
+## 10. Where should the reference image come from? Measured, 9 Dec 2026
+
+The project's references have always come from Caltech cameras that the queries
+do not use. The alternative a practitioner would reach for is a **reference
+library from somewhere else**: register each species once from whatever images
+you have, deploy anywhere. ENA24 is that library -- the same eleven species,
+photographed in eastern North America by the University of Missouri, different
+cameras, vegetation and infrared hardware, 290 to 851 boxes per class. It also
+ships bounding boxes, which Caltech's label file does not, so the reference can
+be cropped to the animal.
+
+30 references per class, single-animal frames, boxes 2.4% to 85.7% of frame
+against Caltech's median 3.1%. 200 shared episodes, person 4's 550 queries,
+prototype rule and transform. Model A:
+
+| reference source | k=1 | k=5 | k=10 |
+|---|---|---|---|
+| **Caltech, other cameras** (the project's own) | **20.5 +/- 4.0** | **34.7 +/- 3.4** | **38.1 +/- 2.7** |
+| ENA24, full frame | 17.7 +/- 3.0 | 24.7 +/- 2.8 | 27.1 +/- 2.5 |
+| ENA24, cropped to the animal | 18.1 +/- 3.4 | 24.6 +/- 2.8 | 27.2 +/- 2.3 |
+
+**A reference from the same project wins, and by a lot.** -2.4 pp at k=1 and
+**-10.0 and -11.0 pp at k=5 and k=10**, far outside the episode spread.
+
+**The gap widens with k, which is the more informative half.** At k=1 the three
+rows are within each other's error bars; by k=10 the cross-dataset reference
+has fallen 11 pp behind. Averaging more references from the deployment domain
+compounds -- it cancels camera-to-camera noise *inside* the domain the queries
+live in. Averaging more references from another project just estimates that
+project's bias more precisely.
+
+**Cropping to the animal does not help: +0.4, -0.1, +0.1.** That refutes the
+obvious prediction. person 4's E4 measures near -> near at 39.3% against
+25.8-28.0% at k=5, so a reference in which the animal is large is worth about
+11 pp -- and cropping makes every reference large, yet buys nothing.
+
+**The two results together are the sharpest evidence in the project for
+person 4's finding 1, "the features describe the camera more than the animal".**
+If matching ran on the animal, a clean large portrait of the right species
+would be an excellent reference and the source project would barely matter.
+Instead the source project matters enormously and the portrait does not help
+at all, because cropping removes precisely the background, lighting and camera
+signature that the match was running on. E4's near -> near advantage is
+therefore a *within-domain* effect -- big animal **and** same camera system --
+not a property of big animals.
+
+### What this means for anyone using the system
+
+- **Register species from the cameras you will deploy on.** A reference library
+  borrowed from another project costs 10 pp at k=5, which is larger than every
+  model difference in this report put together.
+- **Do not bother cropping.** It is work for nothing, here.
+- **The highest-accuracy setting measured anywhere in this project** is Caltech
+  references, k=10, with reference and query both near: 38.1% overall and 39.3%
+  in the near -> near cell at k=5, against 9.1% chance.

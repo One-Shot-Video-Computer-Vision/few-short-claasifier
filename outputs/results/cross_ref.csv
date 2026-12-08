@@ -1,0 +1,7 @@
+model,ref,k,acc_mean,acc_std,n_query,n_ref_per_class
+A,full,1,17.74,3.02,550,1
+A,full,5,24.72,2.84,550,5
+A,full,10,27.09,2.5,550,10
+A,crop,1,18.15,3.44,550,1
+A,crop,5,24.63,2.8,550,5
+A,crop,10,27.24,2.3,550,10
