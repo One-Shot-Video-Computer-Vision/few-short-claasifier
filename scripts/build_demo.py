@@ -266,6 +266,7 @@ dialog::backdrop{background:#000b}
       <b>1. ภาพตัวอย่าง (reference)</b>
       <span class="note">แตะที่สปีชีส์เพื่อเปลี่ยนภาพ · <span style="color:var(--acc)">IR</span> = ภาพอินฟราเรดกลางคืน</span>
     </div>
+    <div class="note" id="refnote" style="margin-bottom:10px"></div>
     <div class="grid" id="refs"></div>
   </div>
 
@@ -277,6 +278,8 @@ dialog::backdrop{background:#000b}
         <button data-f="wrong">ที่ทายผิด</button>
         <button data-f="colour">ภาพสี</button>
         <button data-f="ir">ภาพ IR</button>
+        <button data-f="near">สัตว์ใกล้</button>
+        <button data-f="far">สัตว์ไกล</button>
       </div>
     </div>
     <div class="qgrid" id="qs"></div>
@@ -367,14 +370,19 @@ function render(){
 
   const qs=document.getElementById("qs");
   qs.innerHTML="";
-  res.filter(r=> filt==="all" || (filt==="wrong"&&!r.good)
-                || (filt==="ir"&&r.ir) || (filt==="colour"&&!r.ir))
-     .forEach(r=>{
+  const shown=res.filter(r=> filt==="all" || (filt==="wrong"&&!r.good)
+                || (filt==="ir"&&r.ir) || (filt==="colour"&&!r.ir)
+                || (filt==="near"&&r.size==="near") || (filt==="far"&&r.size==="far"));
+  if(!shown.length) qs.innerHTML=`<div class="note">ไม่มีภาพในกลุ่มนี้</div>`;
+  shown.forEach(r=>{
     const el=document.createElement("div");
     el.className="q "+(r.good?"ok":"no");
-    const th=D.thai[D.classes.indexOf(r.pred)];
+    const th=n=>D.thai[D.classes.indexOf(n)];
     el.innerHTML=`<span class="tile" style="${tileStyle(r.cls,r.tile)}"></span>`
-      +`<div class="cap">${r.good?"✓":"✗"} ${r.good?th:`<i>${th}</i>`}</div>`
+      +`<div class="cap">`+(r.good
+          ? `✓ ${th(r.cls)}`
+          : `✗ ทาย <i>${th(r.pred)}</i><br>จริง ${th(r.cls)}`)
+      +`</div>`
       +(r.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"");
     qs.appendChild(el);
   });
@@ -396,13 +404,23 @@ function shuffle(){
   render();
 }
 function allColour(){
-  D.classes.forEach(c=>{
-    for(let k=0;k<D.n_ref;k++) if(!D.items[idxOf(c,k)].ir){pick[c]=k;return;}
+  const none=[];
+  D.classes.forEach((c,ci)=>{
+    let hit=-1;
+    for(let k=0;k<D.n_ref;k++) if(!D.items[idxOf(c,k)].ir){hit=k;break;}
+    if(hit<0) none.push(D.thai[ci]); else pick[c]=hit;
   });
   render();
+  document.getElementById("refnote").innerHTML = none.length
+    ? `⚠ <b style="color:var(--ink)">${none.join(" และ ")}</b> ไม่มีภาพสีให้เลือกเลย `
+      +`— ในชุดข้อมูลจริง สัตว์พวกนี้ถูกถ่ายตอนกลางคืนแทบทั้งหมด จึงเหลือแต่ภาพ IR`
+    : "";
 }
 
-fetch("data.json").then(r=>r.json()).then(j=>{
+fetch("data.json").then(r=>{
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  return r.json();
+}).then(j=>{
   D=j;
   D.byClass={};
   D.items.forEach((it,i)=>{(D.byClass[it.cls]=D.byClass[it.cls]||[])[it.tile]=i;});
@@ -441,6 +459,9 @@ fetch("data.json").then(r=>r.json()).then(j=>{
     d.showModal();
   };
   render();
+}).catch(e=>{
+  document.getElementById("accsub").innerHTML =
+    `<b style="color:var(--bad)">โหลดข้อมูลไม่สำเร็จ</b> (${e.message}) — ลองรีเฟรชหน้านี้`;
 });
 </script>
 </body>
