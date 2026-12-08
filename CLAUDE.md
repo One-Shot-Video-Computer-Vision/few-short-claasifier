@@ -1120,6 +1120,90 @@ Expect the middle row. A warm head removes one of the four confounds (section
 "THIS RUN made it worse"), it does not add data, shrink the domain gap or
 remove the clip-identity shortcut.
 
+### LP-FT result, 8 Dec 2026: the middle row, and the damage now decomposes
+
+It landed on the predicted middle row: **best run of the three, still below A.**
+All ten epochs of stage 2 measured against A on the validation cameras.
+
+| epoch | run 1 | freeze9 | **LP-FT s2** | LP-FT k=20 | LP-FT rank | LP-FT cos |
+|---|---|---|---|---|---|---|
+| **A** | **33.6%** | **33.6%** | **33.6%** | **35.1%** | **28.9** | **0.344** |
+| 0 | 32.1% | 33.2% | 33.2% | 34.6% | 27.8 | 0.353 |
+| 1 | -- | -- | 32.5% | **35.0%** | 24.5 | 0.374 |
+| 3 | 27.8% | 31.1% | **31.6%** | 34.0% | 20.1 | 0.400 |
+| **6** | **19.1%** | **28.4%** | **30.6%** | 33.2% | **19.1** | **0.402** |
+| 9 | 20.3% | -- | **30.9%** | 33.4% | 19.1 | 0.401 |
+
+**LP-FT s2 vs freeze9 is a one-factor comparison, and that is what makes this
+result worth something.** Both are `--freeze_blocks 9` on the same clips with
+the same cut filter, `--windows_per_clip 4`, batch 8, peak lr 1.56e-5, fp16 and
+the same init. Stage 2 adds only `--init_from`, carrying in a head that spent 3
+epochs learning against a frozen backbone. So the +2.2 pp at epoch 6 is
+attributable to the head and to nothing else.
+
+**The degradation now decomposes, and 79% of it is accounted for:**
+
+| worst gap to A | run | fix added | recovered |
+|---|---|---|---|
+| **-14.5 pp** | run 1 | nothing | -- |
+| **-5.2 pp** | freeze9 | blocks 0-8 frozen | **+9.3 pp** |
+| **-3.0 pp** | **LP-FT s2** | + warm head | **+2.2 pp** |
+
+(14.5 - 3.0) / 14.5 = **79%**, split between two mechanisms that were both read
+out of the code before being measured: blocks 0-8 being overwritten, and the
+65,536-dim head starting random on a mature backbone.
+
+**What LP-FT rules out, newly and firmly.** Stage 2 reaches a fixed point:
+effective rank reads **19.1 at every epoch from 5 to 9**, `mean cos` moves
+0.403 -> 0.401, k-NN sits in 30.6-31.0%. Run 1's plateau could be blamed on the
+cosine schedule reaching `min_lr`; this one happens while lr is still well
+above it. **"Train for longer" is dead for this family of configurations.**
+
+**The warm head changes where the representation settles, not just how fast it
+gets there.** LP-FT keeps **66% of A's effective rank** where run 1 and freeze9
+keep 39-40%, and its `mean cos` rises only 0.344 -> 0.402 against run 1's 0.590.
+
+**Rank is still not a sufficient screen.** The dissociation stands -- run 1 and
+freeze9 at 11.4 and 11.6 with k-NN 19.1% and 28.4%. LP-FT adds a case where
+rank and accuracy move together, so rank is informative but never decisive.
+
+**The remaining 3.0 pp is out of reach of any flag.** Both surviving suspects
+are properties of the data, not of the configuration:
+
+- **Size and redundancy**: 2,402 clean windows against DINO's design target of
+  1.28M images.
+- **The clip-identity shortcut**: DoRA's three masked global views all come from
+  the *same clip*, so background, lighting, camera and compression are shared
+  and "which clip is this" satisfies the objective without representing the
+  animal.
+
+**Only new source clips can touch either, and this is the distinction that
+matters for the next run.** `--windows_per_clip 8` doubles the windows
+(2,402 -> 4,812, measured) but draws them from the **same 758 segments**, so it
+adds sampling density and does nothing to the clip-identity shortcut. Our own
+`data/clips` adds **1,206 segments that Art's bundle does not have** (only 202
+of 1,350 YouTube videos overlap, 15%), which is the only available change that
+weakens the shortcut. Measured clean-window counts, replicating
+`clip_dataset.py`'s span, `linspace` starts and cut filter:
+
+| set | step | w | clips | clean windows | steps/ep @ 8 |
+|---|---|---|---|---|---|
+| Art (5 fps) | 5 | 4 | 758 | **2,402** | 300 |
+| Art (5 fps) | 5 | 8 | 758 | **4,812** | 601 |
+| ours (~30 fps) | 30 | 4 | 1,407 | **4,750** | 593 |
+| ours (~30 fps) | 30 | 8 | 1,407 | **9,676** | 1,209 |
+
+Ours is also marginally cleaner (84% of windows cut-free against Art's 80%),
+but its **fps is not uniform** (30 x 1056, 25 x 174, 24 x 75, 15 x 26, 29 x 24,
+plus 18/20/12 tails) and `--step_between_clips` is in FRAMES, so one fixed step
+spans 8 s on a 30 fps clip and 16 s on a 15 fps one. Re-encoding to 5 fps fixes
+that and shrinks 14 GB to roughly 3 GB for the upload.
+
+**Honest expectation if that run happens**: 5.4x more windows is still ~100x
+below what DINO's recipe is designed for, so this is the only remaining lever
+with a mechanism, not a likely win. **A' and the export are worth more to the
+report than a fourth C configuration**, and A' has still never been run.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
