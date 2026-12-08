@@ -61,6 +61,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--baseline", default="A")
     ap.add_argument("--challenger", required=True)
+    ap.add_argument("--profile", action="store_true",
+                    help="Profile ONE model against ITSELF instead of against "
+                         "the baseline: for every slice, how far above or "
+                         "below its own overall accuracy does it score? That "
+                         "answers 'in which environment is our model unusually "
+                         "accurate', which is a different question from 'where "
+                         "does it beat A' and is worth asking even when it "
+                         "never beats A. Only --challenger is used.")
     ap.add_argument("--feature-dir", default="outputs/features")
     ap.add_argument("--manifest", default="outputs/testset/testset_manifest.csv")
     ap.add_argument("--image-root", default="data/cct_images")
@@ -94,15 +102,15 @@ def main():
     size = load_flags(a.size_flags, "size")
 
     feats = {}
-    for name in (a.baseline, a.challenger):
+    for name in ([a.challenger] if a.profile else [a.baseline, a.challenger]):
         f, paths = load_cache(a.feature_dir, name)
         if len(f) != len(rows):
             sys.exit("cache %s has %d rows, manifest matches %d -- the caches "
                      "were built from a different image set"
                      % (name, len(f), len(rows)))
         feats[name] = _unit(f.astype(np.float32))
-    print("features: %s and %s, %d dims"
-          % (a.baseline, a.challenger, feats[a.baseline].shape[1]))
+    print("features: %s, %d dims"
+          % (" and ".join(sorted(feats)), feats[a.challenger].shape[1]))
 
     ri = np.array([idx[r["image_id"]] for r in ref])
     qi = np.array([idx[r["image_id"]] for r in qry])
@@ -161,9 +169,15 @@ def main():
             correct[name][d] = pred == ql
 
     out = []
+    all_mask = slices[0][1]
     for label, m in slices:
         n = int(m.sum())
-        b = correct[a.baseline][:, m].mean(1)
+        # In --profile the reference is the model's OWN overall accuracy on the
+        # same draw, so the difference says "this environment is easier or
+        # harder than average FOR THIS MODEL" with the draw-to-draw noise
+        # already removed.
+        b = (correct[a.challenger][:, all_mask].mean(1) if a.profile
+             else correct[a.baseline][:, m].mean(1))
         c = correct[a.challenger][:, m].mean(1)
         diff = c - b
         sd = float(diff.std())
@@ -187,12 +201,17 @@ def main():
         w.writeheader()
         w.writerows(out)
 
+    ref_name = "own avg" if a.profile else a.baseline[:8]
     hdr = ("%-34s %6s %8s %8s %9s %8s %6s" %
-           ("slice", "n", a.baseline[:8], a.challenger[:8], "diff",
+           ("slice", "n", ref_name, a.challenger[:8], "diff",
             "pair sd", "win%"))
     print()
-    print("%s  (%s - %s, both on the same %d draws)"
-          % ("=" * 20, a.challenger, a.baseline, a.draws))
+    if a.profile:
+        print("%s  PROFILE of %s: each slice minus its OWN overall accuracy, "
+              "same %d draws" % ("=" * 20, a.challenger, a.draws))
+    else:
+        print("%s  (%s - %s, both on the same %d draws)"
+              % ("=" * 20, a.challenger, a.baseline, a.draws))
     print(hdr)
     print("-" * len(hdr))
     for r in out:
@@ -205,6 +224,33 @@ def main():
     won = [r for r in out if r["diff"] > 0 and r["strong"]]
     lost = [r for r in out if r["diff"] < 0 and r["strong"]]
     print()
+    if a.profile:
+        base = out[[r["slice"] for r in out].index("ALL")]["challenger"]
+        print("%s scores %.1f%% overall. It is at its BEST in:"
+              % (a.challenger, base))
+        for r in won[:8]:
+            print("   %-32s %.1f%%  (%+.2f pp, n=%d, %.0f%% of draws)"
+                  % (r["slice"], r["challenger"], r["diff"], r["n"],
+                     100 * r["win_rate"]))
+        if not won:
+            print("   nothing strongly above its own average; the largest is "
+                  "%s at %+.2f pp (paired sd %.2f)"
+                  % (out[0]["slice"], out[0]["diff"], out[0]["paired_sd"]))
+        print()
+        print("and at its WORST in:")
+        for r in lost[-8:][::-1]:
+            print("   %-32s %.1f%%  (%+.2f pp, n=%d, %.0f%% of draws)"
+                  % (r["slice"], r["challenger"], r["diff"], r["n"],
+                     100 * (1 - r["win_rate"])))
+        if not lost:
+            print("   nothing strongly below it either")
+        print()
+        print("wrote " + a.out)
+        print("Reminder: %d slices were searched, so the extreme ones are "
+              "biased away from zero. A slice that is easy for EVERY model is "
+              "not a strength of this one -- run without --profile to see "
+              "whether the advantage is specific to it." % len(out))
+        return
     if won:
         print("%s BEATS %s, strongly, in %d of %d slices:"
               % (a.challenger, a.baseline, len(won), len(out)))
