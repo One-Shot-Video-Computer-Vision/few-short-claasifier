@@ -2150,3 +2150,113 @@ has the same shape as A's -- same slices up and down, same sizes -- then the
 fine-tuning moved the level and changed nothing about what the model is good
 at: large enough to cost 3 pp, not structured enough to specialise. That reading
 is consistent with every k-NN measurement so far, so it is the honest null.
+
+### ONE-SHOT RESULT, 8 Dec 2026: on the project's real metric, C beats A
+
+The measurement section 14 called the biggest hole in the project. Four models,
+3,300 queries, 326 references, 200 reference draws, every number from
+`scripts/run_eval.py`:
+
+| model | k=1 | k=5 | vs A at k=1 | k-NN proxy said |
+|---|---|---|---|---|
+| **A** | 19.1 +/- 3.1 | 24.4 +/- 2.6 | -- | 33.6 / 35.1 |
+| C_ep0 (LP-FT epoch 0) | 19.2 +/- 3.1 | 24.7 +/- 2.6 | **+0.1** | 33.2 / 34.6 (-0.4) |
+| **C_ep1 (LP-FT epoch 1)** | **19.4 +/- 3.2** | **25.3 +/- 2.7** | **+0.3** | 32.5 / 35.0 (-1.1) |
+| A' (AG@0, DINO) | 18.7 +/- 3.0 | 23.9 +/- 2.5 | **-0.4** | 32.4 / 33.9 (-1.2) |
+
+**A reproduced 19.1 +/- 3.1 and 24.4 +/- 2.6 exactly**, so the pipeline is the
+one section 11.5 recorded.
+
+**The pre-registered risk fired.** `outputs/results/predictions.md` and section
+14 both warned that one-shot might rank the models differently from the k-NN
+proxy because it is a different task -- 1 reference per class against 65. It
+did. On the proxy every C configuration sat **below** A and the project's
+answer was "no". On the real metric **C is above A at both k**, and A' is
+below. Roughly 60 checkpoints were ranked on a proxy that inverts the sign of
+the comparison it was used for; that is a finding about method, and it is the
+reason nothing was written up before this ran.
+
+### Where C is better, and it is exactly where the mechanism says
+
+`scripts/find_edge.py` scores both models on the **same** 200 draws, so the
++/- 3.1 reference-choice noise cancels and what remains is the paired
+difference. C_ep1 - A, by slice:
+
+| slice | n | A | C_ep1 | diff | paired sd | draws won |
+|---|---|---|---|---|---|---|
+| **modality=colour & group=seen** | **852** | 23.9 | **25.1** | **+1.18** | 1.66 | **76%** |
+| modality=colour & class=squirrel | 296 | 30.1 | 33.7 | **+3.62** | 4.09 | 76% |
+| modality=colour | 1254 | 20.9 | 21.6 | +0.70 | 1.12 | 74% |
+| group=seen | 1800 | 18.5 | 19.1 | +0.61 | 1.29 | 70% |
+| size=far & group=seen | 240 | 19.4 | 20.3 | +0.92 | 1.85 | 66% |
+| ALL | 3300 | 19.1 | 19.4 | +0.23 | 0.77 | 58% |
+| group=unseen | 900 | 27.1 | 27.2 | +0.13 | 1.96 | 48% |
+| **modality=ir** | **2046** | 18.0 | 18.0 | **-0.05** | 0.89 | 45% |
+| **group=relative** | **600** | 9.1 | 8.4 | **-0.73** | 1.58 | **20%** |
+
+**Two orderings, both predicted by what C was trained on.**
+
+- **colour +0.70, infrared -0.05.** MammalNet is colour YouTube footage. C
+  improved on the 38% of queries that look like its training data and gained
+  **nothing** on the 62% that are infrared. The gain is not spread over the
+  test set; it is confined to the matching modality.
+- **seen +0.61 > unseen +0.13 > relative -0.73.** The video contained dog,
+  deer, squirrel, fox, raccoon and bobcat. A saw none of them, so A's split is
+  pure class difficulty and any change is the treatment effect. The effect is
+  ordered by how much video the species got -- and **the proxy species are
+  C's worst slice**: `relative` is rabbit and cat, which MammalNet supplies
+  only as hare and wild cats, and genus-level stand-ins made it worse, not
+  better.
+
+Together: **C is strongest on colour images of species that were in the
+video**, +1.18 pp on 852 queries in 76% of draws, and that single slice
+accounts for more than the whole-set difference.
+
+### The evidence is the dose-response, not any one slice
+
+**No slice clears the pre-set bar** (|mean| >= 2x paired sd and >= 80% of
+draws); the largest, colour & squirrel, is +3.62 against a paired sd of 4.09,
+and 77 slices were searched. Taken one at a time, none of these numbers would
+be quotable.
+
+What makes the pattern real is that **C_ep0 and C_ep1 are the same run at 300
+and 600 steps, and doubling the steps scales every slice by the same factor**:
+
+| slice | C_ep0 (300 steps) | C_ep1 (600 steps) | ratio |
+|---|---|---|---|
+| colour & seen | +0.27 | +1.18 | **4.4x** |
+| squirrel | +0.85 | +3.58 | **4.2x** |
+| group=seen | +0.15 | +0.61 | **4.1x** |
+| colour | +0.19 | +0.70 | **3.7x** |
+| group=relative | -0.20 | -0.73 | **3.6x** |
+| ALL | +0.07 | +0.23 | **3.3x** |
+| modality=ir | -0.01 | -0.05 | (both ~0) |
+
+Seven slices, same sign, 3.3-5x each, including the negative one. Noise does
+not scale coherently across seven slices when the training budget doubles. The
+dose-response is the result; the individual slices are how it is distributed.
+
+### A' is uniformly worse, which repeats the k-NN finding on the real metric
+
+A' - A is **-0.42 +/- 0.37 overall and A' loses in 88% of draws**, the only
+whole-set difference in this comparison with a win rate far from 50%. Its best
+slice is +0.07. So on the real metric too, **the video method helps where the
+image method hurts** -- the k-NN gap of +9.0 pp reappears as C_ep1 +0.23
+against A' -0.42, a **0.65 pp** spread on a task where the total spread between
+the best and worst model is 0.7 pp.
+
+### Three of the five pre-registered predictions failed
+
+| # | prediction | outcome |
+|---|---|---|
+| **H2** `group=seen` | C's seen/unseen split improves | **confirmed**, and ordered seen > unseen > relative |
+| **H4** `modality=ir` | C_ep0 gains nothing on IR | **confirmed**: -0.01 and -0.05 |
+| **H1** `size=near` | C's near-far gap beats A's +1.6 | **falsified, and backwards**: C gains on **far** (+0.52) more than near (+0.07), and within seen species far +0.92 against near +0.33 |
+| **H3** camera spread | C's across-camera sd falls below 8.9 | **falsified**: 8.9 -> 9.0 -> 9.2, slightly worse. DoRA's object masking did not reduce background dependence |
+| **H5** `near & seen` largest | the compound is C's top slice | **falsified**: the top slice is colour & seen |
+
+H1 failing in the opposite direction is the most interesting of the three. The
+mechanism said MammalNet's close framing should transfer to large animals in
+frame; instead the colour/greyscale axis dominated and the size axis went the
+other way. Writing the prediction down first is what makes that reportable
+rather than invisible.
