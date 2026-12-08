@@ -17,6 +17,14 @@ from cvdora.features import load_backbone, extract_features
 from cvdora.oneshot import repeated_oneshot, format_report, SPECIES_GROUP
 
 
+def load_col(path, col):
+    """image_id -> value of one column, from a *_flags.csv. {} if absent."""
+    if not path or not os.path.exists(path):
+        return {}
+    return {r["image_id"]: r[col]
+            for r in csv.DictReader(open(path, encoding="utf-8")) if r[col]}
+
+
 def load_ir(path):
     """image_id -> 'ir' / 'colour', from scripts/tag_ir.py. {} if not built."""
     if not path or not os.path.exists(path):
@@ -72,6 +80,19 @@ def main():
                          "query), which is what section 3 was trying to get at "
                          "by restricting references to daytime. 'any' is the "
                          "main result. Run 'colour' and 'ir' to fill the 2x2.")
+    ap.add_argument("--size-flags", default="outputs/testset/size_flags.csv",
+                    help="from scripts/tag_size.py: near / far from the LILA "
+                         "bounding boxes. This is the axis on which model C's "
+                         "fine-tuning data differs most from the test images "
+                         "-- MammalNet has the animal close and filling the "
+                         "frame -- so it is where C has the best mechanical "
+                         "reason to beat A.")
+    ap.add_argument("--min-camera-queries", type=int, default=20,
+                    help="cameras with at least this many queries get a "
+                         "per-camera accuracy. The spread across them measures "
+                         "robustness to the deployment site, which is what a "
+                         "camera-trap user actually buys: 45 of the 110 query "
+                         "cameras clear 20, covering 2,849 of 3,300 queries.")
     ap.add_argument("--classes", nargs="*", default=None,
                     help="Restrict to these species. Needed to make the 2x2 "
                          "comparable: --ref-modality colour has no reference "
@@ -105,6 +126,22 @@ def main():
     qry = by_split["query"]
     if not ref or not qry:
         sys.exit("missing reference or query images -- run download_cct_images.py first")
+
+    size_flag = load_col(args.size_flags, "size")
+    if size_flag:
+        n = sum(1 for r in qry if size_flag.get(r["image_id"]) in ("near", "far"))
+        print(f"near/far from LILA boxes: {n} queries tagged near or far")
+    else:
+        print("!! no size_flags.csv -- no near/far axis. "
+              "Run scripts/tag_size.py (38 MB download).")
+
+    cnt = defaultdict(int)
+    for r in qry:
+        cnt[r["location"]] += 1
+    big_cams = {c for c, n in cnt.items() if n >= args.min_camera_queries}
+    print(f"per-camera: {len(big_cams)}/{len(cnt)} query cameras have "
+          f">={args.min_camera_queries} queries, covering "
+          f"{sum(cnt[c] for c in big_cams)}/{len(qry)} queries")
 
     if args.classes:
         want = set(args.classes)
@@ -178,6 +215,12 @@ def main():
             tags = {"daynight": np.array(
                 ["night" if r["night_by_time"] == "1" else
                  ("day" if r["night_by_time"] == "0" else "") for r in qry])}
+        if size_flag:
+            tags["size"] = np.array([size_flag.get(r["image_id"], "")
+                                     for r in qry])
+        if big_cams:
+            tags["camera"] = np.array([r["location"] if r["location"] in big_cams
+                                       else "" for r in qry])
 
         summary[name] = {}
         for k in args.k:
@@ -194,18 +237,34 @@ def main():
     print("\n" + "=" * 74)
     GROUPS = ["seen", "relative", "unseen"]
     DN = ["colour", "ir"] if ir_flag else ["day", "night"]
+    COLS = GROUPS + DN + (["near", "far"] if size_flag else [])
+    def tag(res, name, key):
+        return res.get("per_tag", {}).get(name, {}).get(key, {}).get("mean",
+                                                                float("nan"))
     print(f"{'model':24s}" + "".join(f"{'k=%d'%k:>12s}" for k in args.k)
-          + "".join(f"{g:>9s}" for g in GROUPS + DN))
+          + "".join(f"{g:>9s}" for g in COLS)
+          + (f"{'cam sd':>9s}{'cam min':>9s}" if big_cams else ""))
     for name, d in summary.items():
         line = f"{name:24s}"
         for k in args.k:
             t = d[f"k{k}"]["top1"]
             line += f"{t['mean']*100:7.1f}+-{t['std']*100:<4.1f}"
         res = d[f"k{args.k[0]}"]
-        for key, src in ((g, "per_group") for g in GROUPS):
-            line += f"{res.get(src,{}).get(key,{}).get('mean',float('nan'))*100:9.1f}"
+        for key in GROUPS:
+            line += f"{res.get('per_group',{}).get(key,{}).get('mean',float('nan'))*100:9.1f}"
         for key in DN:
-            line += f"{res.get('per_tag',{}).get('daynight',{}).get(key,{}).get('mean',float('nan'))*100:9.1f}"
+            line += f"{tag(res,'daynight',key)*100:9.1f}"
+        if size_flag:
+            for key in ("near", "far"):
+                line += f"{tag(res,'size',key)*100:9.1f}"
+        if big_cams:
+            # Spread across deployment sites, not across reference draws: a
+            # model with the same mean but a smaller spread is the better one
+            # to deploy at a camera nobody has tested.
+            v = [m["mean"] for m in
+                 res.get("per_tag", {}).get("camera", {}).values()]
+            if v:
+                line += f"{np.std(v)*100:9.1f}{min(v)*100:9.1f}"
         print(line)
     print("=" * 74)
     json.dump(summary, open(os.path.join(args.out_dir, "summary.json"), "w"), indent=1)
