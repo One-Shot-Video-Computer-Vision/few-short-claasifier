@@ -331,6 +331,7 @@ dialog::backdrop{background:#000b}
         <div class="lbl">ภาพของคุณเอง</div>
         <div class="row" style="margin-top:6px">
           <button id="tryown">ลองภาพของคุณ</button>
+          <button id="myclass">เพิ่มคลาสเอง</button>
         </div>
       </div>
     </div>
@@ -384,6 +385,13 @@ dialog::backdrop{background:#000b}
     ภาพของคุณจะถูกเทียบกับ <b style="color:var(--ink)">ภาพตัวอย่างที่คุณเลือกไว้ด้านบน</b>
     ดังนั้นเปลี่ยน k หรือเปลี่ยนภาพตัวอย่างแล้วผลจะเปลี่ยนด้วย
 
+    <br><br><b style="color:var(--ink)">เพิ่มคลาสเอง</b><br>
+    นี่คือข้อเรียกร้องของวิธีนี้ที่จับต้องได้ที่สุด — <b style="color:var(--ink)">คลาสหนึ่งคือเวกเตอร์หนึ่งตัว</b>
+    การเพิ่มสปีชีส์ที่ 12 จึงคือการเพิ่มเวกเตอร์อีกตัว <b style="color:var(--ink)">ไม่มีการเทรนใด ๆ</b><br>
+    ถ้าใส่หลายรูป ระบบจะเฉลี่ยเวกเตอร์แล้ว normalize — สูตรเดียวกับ prototype ของ 11 คลาสที่เหลือเป๊ะ<br>
+    ติ๊ก “รวมคลาสของฉัน” แล้วดูความแม่นของ 550 ภาพ: มันจะ <b style="color:var(--ink)">ลดลงหรือเท่าเดิม</b>
+    เพราะภาพทดสอบไม่มีคลาสของคุณ — <b style="color:var(--ink)">ยิ่งคลาสเยอะ งานยิ่งยาก</b> คือราคาที่ต้องจ่าย
+
     <br><br><b style="color:var(--ink)">เรื่องกลุ่มสปีชีส์</b><br>
     คลิปวิดีโอที่ใช้ปรับโมเดล C มี 6 สปีชีส์นี้จริง (สุนัข กวาง กระรอก จิ้งจอก แรคคูน บ็อบแคท)
     ส่วนกระต่ายกับแมวมีแค่ <b style="color:var(--ink)">ญาติในสกุลเดียวกัน</b> (กระต่ายป่า/แมวป่า)
@@ -404,6 +412,30 @@ dialog::backdrop{background:#000b}
 
 <dialog id="dlg"></dialog>
 <dialog id="pick"></dialog>
+<dialog id="mine">
+  <h3 style="margin:0 0 4px">คลาสของคุณเอง</h3>
+  <p class="note" style="margin:0 0 12px">
+    ตั้งชื่อแล้วเลือกรูป 1 ใบขึ้นไป — ระบบจะสร้าง prototype ให้ทันที
+    <b style="color:var(--ink)">ไม่มีการเทรนอะไรเลย</b> นี่คือสิ่งที่ one-shot ทำได้<br>
+    เก็บไว้ในเบราว์เซอร์คุณ (เฉพาะเวกเตอร์ 384 ตัวเลขกับรูปย่อ ไม่ใช่รูปจริง) ·
+    รีเฟรชแล้วยังอยู่
+  </p>
+  <div class="row" style="margin-bottom:10px">
+    <input id="mname" placeholder="ชื่อคลาส เช่น แมวบ้านฉัน" style="flex:1;min-width:180px;
+      background:var(--panel2);border:1px solid var(--line);border-radius:9px;
+      padding:8px 12px;color:var(--ink);font-family:inherit;font-size:.9rem">
+    <input type="file" id="mfile" accept="image/*" multiple style="color:var(--dim)">
+  </div>
+  <div id="mstat" class="note"></div>
+  <div id="mlist" class="grid" style="margin-top:12px"></div>
+  <label class="note" style="display:block;margin-top:12px;cursor:pointer">
+    <input type="checkbox" id="minc"> รวมคลาสของฉันในการทดสอบ 550 ภาพด้วย
+    (ภาพทดสอบไม่มีคลาสพวกนี้ ความแม่นจึงมีแต่เท่าเดิมหรือลดลง — นั่นคือราคาของการเพิ่มคลาส)
+  </label>
+  <div class="row" style="justify-content:flex-end;margin-top:14px">
+    <button id="mclose">ปิด</button>
+  </div>
+</dialog>
 <dialog id="up">
   <h3 style="margin:0 0 4px">ลองภาพของคุณเอง</h3>
   <p class="note" style="margin:0 0 12px">
@@ -476,8 +508,9 @@ function proto(cls){
 }
 
 function classify(){
-  const d=D.dim, cs=active(), protos=cs.map(proto);
-  const qs=D.queries.filter(q=>cs.includes(q.cls));
+  const d=D.dim, cs=active().concat(incMine ? mine() : []);
+  const protos=cs.map(protoOf);
+  const qs=D.queries.filter(q=>active().includes(q.cls));
   let ok=0; const res=[];
   for(const q of qs){
     const v=vec(q.i);
@@ -498,9 +531,11 @@ function kLabel(){
 function render(){
   const {res,acc,ok,n,nc}=classify();
   const cs=active();
+  const extra=incMine ? mine().length : 0;
   document.getElementById("acc").textContent=acc.toFixed(1);
   document.getElementById("accsub").textContent=
-    `${kLabel()} · ${nc} สปีชีส์ · ถูก ${ok} จาก ${n} ภาพ · สุ่มได้ ${(100/nc).toFixed(1)}%`;
+    `${kLabel()} · ${nc} คลาส${extra ? ` (รวมของคุณ ${extra})` : ""}`
+    + ` · ถูก ${ok} จาก ${n} ภาพ · สุ่มได้ ${(100/nc).toFixed(1)}%`;
   document.querySelectorAll("[data-k]").forEach(b=>{
     b.className = (+b.dataset.k===K) ? "on" : "";
   });
@@ -532,7 +567,7 @@ function render(){
   shown.forEach(r=>{
     const el=document.createElement("div");
     el.className="q "+(r.good?"ok":"no");
-    const th=n=>D.thai[D.classes.indexOf(n)];
+    const th=labelOf;
     el.innerHTML=`<span class="tile" style="${tileStyle(r.cls,r.tile)}"></span>`
       +`<div class="cap">`+(r.good
           ? `✓ ${th(r.cls)}`
@@ -641,6 +676,46 @@ function note(h){ document.getElementById("refnote").innerHTML=h; }
 const SESS = {};
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 
+// ---- the visitor's own classes ---------------------------------------
+// A class here is exactly what a class is in the method: one unit vector. It
+// is stored per model, because a feature from model A means nothing to C.
+const LSKEY = "oneshot.custom.v1";
+let CUSTOM = {};                       // model -> {name: {f:[384 int8], t:dataURL}}
+let incMine = false;
+
+function loadCustom(){
+  try { CUSTOM = JSON.parse(localStorage.getItem(LSKEY) || "{}") || {}; }
+  catch (e) { CUSTOM = {}; }
+}
+function saveCustom(){
+  try { localStorage.setItem(LSKEY, JSON.stringify(CUSTOM)); } catch (e) {}
+}
+function mine(){ return Object.keys(CUSTOM[model] || {}); }
+
+function protoOf(c){
+  const m = CUSTOM[model] || {};
+  if (!(c in m)) return proto(c);
+  const q = m[c].f, v = new Float32Array(q.length);
+  let n = 0;
+  for (let i = 0; i < q.length; i++){ v[i] = q[i] / 127; n += v[i] * v[i]; }
+  n = Math.sqrt(n) || 1;
+  for (let i = 0; i < v.length; i++) v[i] /= n;
+  return v;
+}
+function labelOf(c){
+  const i = D.classes.indexOf(c);
+  return i < 0 ? c : D.thai[i];
+}
+function quant(v){
+  return Array.from(v, x => Math.max(-127, Math.min(127, Math.round(x * 127))));
+}
+function thumbOf(img){
+  const c = document.createElement("canvas");
+  c.width = 96; c.height = 72;
+  c.getContext("2d").drawImage(img, 0, 0, 96, 72);
+  return c.toDataURL("image/jpeg", 0.7);
+}
+
 function upnote(h){ document.getElementById("upstat").innerHTML = h; }
 
 async function session(m){
@@ -677,6 +752,60 @@ function toTensor(img){
   return new ort.Tensor("float32", out, [1, 3, 224, 224]);
 }
 
+async function embed(file){
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+  const s = await session(model);
+  const out = await s.run({image: toTensor(img)});
+  const v = Float32Array.from(out[Object.keys(out)[0]].data);
+  let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1;
+  for (let i = 0; i < v.length; i++) v[i] /= n;
+  return {v, img, url};
+}
+
+async function addClass(name, files){
+  const st = document.getElementById("mstat");
+  try {
+    st.innerHTML = `กำลังอ่าน ${files.length} ภาพ ...`;
+    const acc = new Float32Array(D.dim);
+    let thumb = null;
+    for (const f of files){
+      const {v, img} = await embed(f);
+      for (let i = 0; i < D.dim; i++) acc[i] += v[i];
+      if (!thumb) thumb = thumbOf(img);
+    }
+    // same prototype rule as everywhere else: mean of unit vectors, renormalised
+    let n = 0; for (let i = 0; i < D.dim; i++){ acc[i] /= files.length; n += acc[i]*acc[i]; }
+    n = Math.sqrt(n) || 1;
+    for (let i = 0; i < D.dim; i++) acc[i] /= n;
+    CUSTOM[model] = CUSTOM[model] || {};
+    CUSTOM[model][name] = {f: quant(acc), t: thumb, k: files.length};
+    saveCustom();
+    st.innerHTML = `เพิ่ม <b style="color:var(--ink)">${name}</b> แล้ว `
+                 + `(จาก ${files.length} ภาพ, โมเดล ${model})`;
+    renderMine(); render();
+  } catch (e) {
+    st.innerHTML = `<b style="color:var(--bad)">${e.message}</b>`;
+  }
+}
+
+function renderMine(){
+  const el = document.getElementById("mlist");
+  const m = CUSTOM[model] || {};
+  const names = Object.keys(m);
+  el.innerHTML = names.length ? "" :
+    `<div class="note">ยังไม่มีคลาสของคุณสำหรับโมเดล ${model}</div>`;
+  for (const nm of names){
+    const d = document.createElement("div");
+    d.className = "sp";
+    d.innerHTML = `<img src="${m[nm].t}" style="width:100%;display:block">`
+      + `<div class="nm"><b>${nm}</b>${m[nm].k} ภาพ · แตะเพื่อลบ</div>`;
+    d.onclick = () => { delete CUSTOM[model][nm]; saveCustom(); renderMine(); render(); };
+    el.appendChild(d);
+  }
+}
+
 async function classifyUpload(file){
   const url = URL.createObjectURL(file);
   const img = new Image();
@@ -691,12 +820,12 @@ async function classifyUpload(file){
   let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1;
   for (let i = 0; i < v.length; i++) v[i] /= n;
 
-  const cs = active();
-  const scored = cs.map(c => ({c, s: cosDot(v, proto(c), D.dim)}))
+  const cs = active().concat(mine());
+  const scored = cs.map(c => ({c, s: cosDot(v, protoOf(c), D.dim)}))
                    .sort((a, b) => b.s - a.s);
   upnote(`เสร็จใน ${Math.round(performance.now() - t0)} ms · `
          + `เทียบกับภาพตัวอย่างที่เลือกไว้ (${kLabel()}, โมเดล ${model})`);
-  const th = c => D.thai[D.classes.indexOf(c)];
+  const th = labelOf;
   document.getElementById("upres").innerHTML =
     `<div class="row" style="align-items:flex-start;gap:16px">`
     + `<img src="${url}" style="width:190px;border-radius:10px">`
@@ -759,6 +888,23 @@ fetch("data.json").then(r=>{
   document.getElementById("upclose").onclick=()=>up.close();
   document.getElementById("upfile").onchange=e=>{
     if(e.target.files && e.target.files[0]) classifyUpload(e.target.files[0]);
+  };
+  loadCustom();
+  const mi=document.getElementById("mine");
+  document.getElementById("myclass").onclick=()=>{
+    document.getElementById("mstat").innerHTML = typeof ort === "undefined"
+      ? `<b style="color:var(--bad)">โหลด onnxruntime ไม่สำเร็จ</b> — โหมดนี้ใช้ไม่ได้`
+      : `โมเดลที่จะใช้: <b style="color:var(--ink)">${model}</b>`;
+    renderMine(); mi.showModal();
+  };
+  document.getElementById("mclose").onclick=()=>mi.close();
+  document.getElementById("minc").onchange=e=>{incMine=e.target.checked;render();};
+  document.getElementById("mfile").onchange=e=>{
+    const nm=(document.getElementById("mname").value||"").trim();
+    if(!nm){ document.getElementById("mstat").innerHTML =
+      `<b style="color:var(--bad)">ใส่ชื่อคลาสก่อน</b>`; e.target.value=""; return; }
+    if(e.target.files && e.target.files.length) addClass(nm, [...e.target.files]);
+    e.target.value="";
   };
   document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{
     filt=b.dataset.f;
