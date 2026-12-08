@@ -187,10 +187,40 @@ species has no k at all.
 
 ## Table 5 - what each configuration costs
 
-| run | peak memory | s / step | s / epoch | 20 epochs |
-|---|---|---|---|---|
-| run 1 | 16,027 MiB | 1.59 | ~480 | 2.7 h |
-| **freeze9** | **6,162 MiB** | **1.04** | **321** | **~1.8 h** |
+| run | peak memory | s / step | steps / epoch | s / epoch | whole run |
+|---|---|---|---|---|---|
+| run 1 (DoRA) | 16,027 MiB | 1.59 | 300 | ~480 | **2.7 h** (20 ep) |
+| **freeze9** (DoRA) | **6,162 MiB** | **1.04** | 300 | **321** | **~1.8 h** (20 ep) |
+| LP-FT s1 (head only) | not recorded | -- | 300 | -- | ~15 min (3 ep) |
+| LP-FT s2 (DoRA) | ~6,162 MiB | ~1.04 | 300 | ~321 | ~55 min (10 ep) |
+| **A' (DINO)** | **2,534 MiB** | **0.158** | 535 | **84** | **13.5 min** (11 ep) |
+
+**A' is 6.3x lighter and 10.1x faster per step than run 1**, and the whole run
+is **13 min 30 s** against C's 2.7 h -- for the same 6,000-ish optimizer steps.
+Final `loss` 1.676 averaged over epoch 10, from ~11.5 at the start.
+
+### Token counting predicts time almost exactly, and memory only after a fixed cost
+
+Section 11.10 of CLAUDE.md records that estimating cost from token counts was
+wrong twice, both times for memory. These two runs show why, and what the count
+is actually good for:
+
+| | DoRA / DINO, predicted | measured |
+|---|---|---|
+| tokens per sample | 7,128 / 694 = **10.27x** | **time 1.590 / 0.158 = 10.06x** |
+| attention cells per sample | 1,051,416 / 92,618 = **11.35x** | **memory 16,027 / 2,534 = 6.32x** |
+
+Time tracks the token count to within 2%. Memory does not, because peak memory
+is activations **plus** a fixed cost that does not scale with the crop budget:
+weights, gradients, both Adam moments and the 16.8M-parameter DINO head. Solve
+for it and the picture closes: at a fixed cost of ~1,200 MiB the activation
+ratio is **11.1x** against the predicted 11.35x.
+
+So the rule to use in future: **tokens per sample predicts seconds per step;
+for memory, count the N x N attention cells and add about 1.2 GiB of fixed
+cost.** `Attention.forward` materialises those matrices in all 12 blocks and
+keeps them for backward (section 11.10), which is why the quadratic term is the
+one that matters.
 
 Freezing blocks 0-8 removes their backward graph, and `Attention.forward`
 materialises the full N x N attention matrix and keeps it for backward in all

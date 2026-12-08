@@ -1347,6 +1347,22 @@ directions; and from Ap@2 on, **k=20 scores below k=10**, the only place in this
 project where raising k hurts, because with ~6 usable dimensions the neighbour
 pool stops being locally meaningful.
 
+**Cost, measured from A''s own log:** `max mem` **2,534 MiB**, **0.158 s/step**,
+84 s/epoch, whole run **13 min 30 s**, final averaged `loss` **1.676**. That is
+6.3x lighter and 10.1x faster per step than run 1, for the same step budget --
+DINO really is the cheap one, exactly as section 11.10 predicted from the crop
+budget.
+
+**And the loss ordering is actively misleading across methods.** This file
+already says not to judge collapse from the loss, because DINO's loss compares
+the student against an EMA of itself. A' sharpens that: it ends at **1.676**
+against run 1's **1.39**, so A' optimised its pretext task *less* well, yet its
+features are **9.0 pp worse** and its effective rank half as large. Within a run
+the loss cannot show collapse; **between runs of different methods its ordering
+can be the wrong way round.** The k-NN macro on the validation cameras is the
+only number that has tracked usefulness in every comparison this project has
+made.
+
 **This refutes the clip-identity shortcut hypothesis.** The prediction was
 explicit and was written down before the run: DoRA's three masked global views
 all come from the same clip, so "which clip is this" satisfies the objective
