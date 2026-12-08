@@ -13,6 +13,10 @@ The project has **two** one-shot implementations, and the report quotes one.
 | experiments | E1 k=1, E2 k=5/10, **E3 day/night 2x2**, **E4 near/far 2x2**, L2N and CL2N | overall plus per-slice paired draws |
 | model A, k=1 | **20.5% +/- 4.0** | 19.1% +/- 3.1 |
 
+**Both pipelines have now been run on both of our checkpoints**, and they agree
+on the ordering. Sections 1-3 below are the `src/` numbers; the per-slice
+paired analysis in sections 4-5 is `cvdora/`, which `src/` does not do.
+
 **`src/` is the pipeline of record** (CLAUDE.md section 12), it is person 4's
 Task 3 deliverable, and its harness already had slots named `C` and `D` waiting
 for our two checkpoints. It is also the more complete of the two: its E3 and E4
@@ -48,24 +52,38 @@ stop a species effect being reported as an environment effect.
 
 ---
 
-## 2. The headline table
+## 2. The headline table (`src/`, the pipeline of record)
 
-*Cross-check pipeline (`cvdora/`). The `src/` numbers for C and A' replace these
-as the headline once that run is in; model A differs by 1.4 pp between the two,
-within either one's error bar.*
+11 classes, 550 test images, 100 shared episodes, chance 9.1%.
 
-| model | one-shot k=1 | 5-shot k=5 |
-|---|---|---|
-| **A** — DINO ImageNet, no fine-tuning | 19.1 +/- 3.1 | 24.4 +/- 2.6 |
-| **C** — DoRA fine-tuned on wildlife video (best ckpt) | **19.4** (ep1) | **25.4** (ep2) |
-| **A'** — DINO fine-tuned on the same frames | 18.7 | 23.9 |
+| | k=1 | k=5 | k=10 |
+|---|---|---|---|
+| **A** DINO ImageNet, no fine-tuning | 20.5 +/- 4.0 | 34.7 +/- 3.4 | 38.1 +/- 2.7 |
+| **C** DoRA fine-tuned on wildlife video | **20.6** | **35.2** | **38.3** |
+| **A'** DINO fine-tuned on the same frames | 20.0 | 34.3 | 37.8 |
 
-Chance is 9.1%. 11 classes, references and queries from disjoint cameras.
+and with SimpleShot centering (CL2N), which this pipeline also reports:
 
-**How to state this.** C's overall gain is +0.3 pp at k=1 and C wins only 58%
-of the 200 reference draws, so **the overall difference is inside the noise and
-must not be claimed.** At k=5 the gap is +1.0 pp. What is outside the noise is
-the conditional result in section 3, and the comparison with A' in section 5.
+| | k=1 | k=5 | k=10 |
+|---|---|---|---|
+| **A** | 22.8 +/- 4.1 | 35.1 +/- 3.6 | 37.5 +/- 3.0 |
+| **C** | **23.2** | 35.1 | 37.5 |
+| **A'** | 22.6 | 34.7 | 36.9 |
+
+**The ordering is C >= A > A' in all six cells.** C is ahead or level in 6 of 6
+(+0.5, +0.4, +0.2, +0.1, 0.0, 0.0) and A' is behind in 6 of 6 (-0.2 to -0.6).
+
+**How to state it.** Every difference is at most 0.5 pp against an episode
+spread of +/- 3 to 4 pp, so **no single cell is a result.** What is a result is
+that the sign never flips across three values of k and two normalisations: the
+episodes are drawn once and shared by all three extractors (`episodes.json`),
+so these are paired comparisons, and 6 of 6 the same way is a sign test with
+p = 1/64 for each model. The best one-line summary is therefore
+**"video fine-tuning is worth about half a point and the image method costs
+about half a point"**, not "C beats A".
+
+The cross-check pipeline agrees: C 19.4 against A 19.1 at k=1 and 25.4 against
+24.4 at k=5, A' 18.7, with C winning 58% of 200 reference draws.
 
 ---
 
@@ -96,6 +114,49 @@ nearly determined by the species: squirrel is 1.3% infrared and dog 3.7%,
 while raccoon is 99.7% and opossum 98.7%. The species that gain are the
 colour-heavy ones, so "C is better on colour images" largely restates "C is
 better on squirrel and dog". **Do not report it as a lighting result.**
+
+---
+
+## 3b. The one environment that does favour C: an infrared reference
+
+`src/`'s E3 crosses the **reference's** condition with the **query's**, on the
+7 classes that have enough images in every cell. That is the axis our own
+analysis could not see, because it varied only the query against a mixed
+reference pool.
+
+| support -> query | A | C | A' | C - A |
+|---|---|---|---|---|
+| day -> day | 26.7 | 26.1 | 26.3 | **-0.6** |
+| day -> night | 26.1 | 25.3 | 25.7 | **-0.8** |
+| **night -> day** | **21.8** | **22.4** | 21.5 | **+0.6** |
+| **night -> night** | 25.0 | **25.6** | 24.7 | **+0.6** |
+
+k=5 says the same thing: day-reference -0.7 and -1.1, night-reference +0.3 and
++0.7.
+
+**Grouped by what the reference is, the sign is perfectly consistent:**
+
+| reference | C - A at k=1 | at k=5 |
+|---|---|---|
+| a daytime photo | **-0.70** | **-0.90** |
+| an infrared photo | **+0.60** | **+0.50** |
+
+4 of 4 (two values of k x two reference conditions). And it has a reading:
+**A's worst cell is night -> day at 21.8%**, and that is precisely where C
+helps. Fine-tuning on video appears to buy most where the single reference
+image carries least -- a greyscale night shot -- and to buy nothing when the
+reference is already a clear daytime photo.
+
+**This is the condition to set the demo to**, and the professor's allowance
+covers exactly that. State it as "a night/infrared reference image", which is
+what was measured, and not as "night-time use" in general: with a *daytime*
+reference, C is behind.
+
+**E4, near/far, shows no such pattern** -- C is +0.4, +0.5, +0.1, -0.2 at k=1
+and +0.3, +0.2, 0.0, -0.3 at k=5, signs mixed, so distance is not an axis C
+exploits. (A itself has a large effect there: near -> near is 39.3% at k=5
+against 25.8-28.0% for the other three cells, so matching the reference's
+distance to the query's matters a lot for *every* model.)
 
 ---
 
@@ -131,6 +192,16 @@ it in daylight" or "use it on close animals". What can be told is "it is better
 on the species your fine-tuning video actually contained, and worse on species
 the video only approximated" -- which is advice about assembling the corpus,
 not about operating the detector.
+
+**Read section 3b beside this.** This controlled test varies only the QUERY's
+modality, against a reference pool that is a 50/50 mixture, and on that axis
+nothing favours C. `src/`'s E3 varies the **reference's** modality too, and
+there a consistent effect does appear: C gains when the reference is infrared
+and loses when it is a clear daytime photo. The two are not in conflict -- they
+are different axes, and ours was the blunter of the two. The claim that
+survives both is narrower than "no environment favours C": **no property of
+the query image favours C; the reference image's modality does.**
+
 
 It also demotes the per-class numbers from claims to illustrations. Within
 these five species, deer -- which is in the video -- is the one class that
