@@ -649,7 +649,11 @@ async function session(m){
     throw new Error(`โมเดล ${m} ยังไม่มีไฟล์สำหรับโหมดนี้ (มีเฉพาะ `
                     + `${(D.onnx||[]).join(", ") || "ไม่มีเลย"})`);
   upnote(`กำลังโหลดโมเดล ${m} (~22 MB) ครั้งแรกครั้งเดียว ...`);
-  ort.env.wasm.wasmPaths = "ort/";
+  // An ABSOLUTE url, not "ort/". ORT loads its .mjs with a dynamic
+  // import(), and a bare "ort/..." is read as a module specifier, not a
+  // path, so the browser refuses it with "Failed to resolve module
+  // specifier". Resolving against document.baseURI makes it a real url.
+  ort.env.wasm.wasmPaths = new URL("ort/", document.baseURI).href;
   ort.env.wasm.numThreads = 1;          // no cross-origin isolation here
   // Served as .txt because this host serves no .onnx extension; the
   // bytes are identical and ORT is handed them as a Uint8Array, so the
