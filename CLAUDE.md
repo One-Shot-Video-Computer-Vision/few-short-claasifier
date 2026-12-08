@@ -2111,3 +2111,42 @@ question at all, and for squirrel it cannot pose a night one.
 | 5 | A2 slides, A3 report | 5-6 h | required |
 | 6 | C2 attention maps, C3 t-SNE | 35 min | figures that show a weakness rather than assert it |
 | 7 | C1 DoRA + grayscale | 80 min | one more ablation row; no longer load-bearing |
+
+### Pre-registered: which environment should C be best at? (8 Dec 2026)
+
+The professor's criterion makes "where is our model strongest" the question
+worth answering, and it is answerable even though no configuration beats A.
+`outputs/results/predictions.md` writes the predictions down **before any
+fine-tuned model had a one-shot number**, so they cannot be fitted to the
+result -- which matters here, because this project has already had one
+hypothesis (the clip-identity shortcut) refuted by its own data.
+
+Every prediction comes from one contrast: **C was trained on the opposite of
+the test image on the axis it cares most about.** MammalNet has the animal
+close and filling the shot and DoRA spends its capacity localising and tracking
+it; the camera-trap median largest box is **3.1% of the frame**.
+
+| # | condition | mechanism | prediction | falsified if |
+|---|---|---|---|---|
+| **H1** | `size=near` | the test image most like a MammalNet frame | C's `near - far` beats A's **+1.6 pp** | at or below +1.6 |
+| **H2** | `group=seen` | the video literally contains those 6 species, and A saw none, so A's split is pure class difficulty | C's `seen - unseen` beats A's **-8.6 pp** | split unchanged |
+| **H3** | camera spread | DoRA masks the discovered object, so it should lean less on background; A's attention sits on fence posts for coyote | C's camera sd below A's **8.9**, worst camera above **1.6%** | unchanged or worse |
+| **H4** | `modality=ir` | 62% of queries are infrared against 20% greyscale augmentation | `C_ep0` gains **nothing**; the `--grayscale_prob 0.6` run does | `C_ep0` already gains |
+| **H5** | `near & seen` | both mechanisms align | **C's largest positive slice** | the two effects do not compose |
+
+H3 is the one with practical value: camera-to-camera spread (8.9) is nearly
+three times the reference-draw spread (3.1), so a model with A's mean and a
+smaller spread is the better one to deploy at an untested site.
+
+**Two modes of `scripts/find_edge.py`, and both are needed for every row.**
+`--profile` scores a model against its own overall accuracy on the same draw,
+answering "where is C strongest"; without it, C is scored against A on the same
+draw, answering "is that strength C's own". The distinction is not academic:
+A scores **30.8%** on skunk against its own 19.1% average, so skunk is an easy
+class and C will look strong there having learned nothing.
+
+**The outcome that would sink the story is also reportable.** If C's profile
+has the same shape as A's -- same slices up and down, same sizes -- then the
+fine-tuning moved the level and changed nothing about what the model is good
+at: large enough to cost 3 pp, not structured enough to specialise. That reading
+is consistent with every k-NN measurement so far, so it is the honest null.
