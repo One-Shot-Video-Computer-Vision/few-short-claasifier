@@ -1686,6 +1686,91 @@ patched `DataAugmentationDINO` builds at p = 0.0, 0.2 and 1.0, returns 8 crops
 with globals at 224 and locals at 112, still defaults to upstream's 0.2, is
 idempotent, and reverts byte-for-byte.
 
+### Grayscale result, 8 Dec 2026: +2.2 pp at the peak, and the sign flips
+
+`--grayscale_prob 0.6` instead of 0.2, everything else as the run above.
+One factor. `--saveckp_freq 1`, so every epoch is measured.
+
+| ckpt | steps | k=10 | k=20 | rank | cos |
+|---|---|---|---|---|---|
+| **A** | -- | **33.6%** | **35.1%** | 28.9 | 0.344 |
+| G@0 | 1,407 | 30.6% | 33.9% | 26.1 | 0.391 |
+| G@1 | 2,814 | 30.3% | 33.5% | 22.6 | 0.396 |
+| **G@2** | 4,221 | **31.7%** | **34.3%** | 21.2 | 0.401 |
+| G@3 | 5,628 | 28.7% | 31.5% | 19.6 | 0.400 |
+| G@4 | 7,035 | 23.2% | 25.5% | 19.1 | 0.382 |
+| G@6 | 9,849 | 22.3% | 23.1% | 17.8 | 0.384 |
+| G@10 | 15,477 | 22.2% | 23.2% | 16.3 | 0.398 |
+
+| epoch | p=0.2 | **p=0.6** | k=10 | k=20 |
+|---|---|---|---|---|
+| 0 | 28.7% | **30.6%** | **+1.9** | **+2.6** |
+| 2 | 29.5% | **31.7%** | **+2.2** | **+0.8** |
+| 4 | 25.6% | 23.2% | **-2.4** | **-4.6** |
+| 6 | 24.0% | 22.3% | -1.7 | -4.0 |
+| 10 | 23.3% | 22.2% | -1.1 | -3.3 |
+
+**It buys +2.2 pp at the peak and costs -2.4 pp by epoch 4.** Reading: dropping
+colour 60% of the time buys an invariance the task needs -- 62% of the queries
+are greyscale -- but 38% are in colour, and with a long enough budget the model
+loses the ability to use colour at all, which costs more than the invariance
+is worth. The peak is early in every configuration measured, so the gain is
+the half that matters.
+
+**The peak is epoch 2, measured not assumed.** With every epoch saved: 30.6,
+30.3, **31.7**, 28.7. Epoch 1 is a dip, epoch 2 is the maximum, so
+`--saveckp_freq 2` had not missed anything. **The rise is confirmed and larger**
+-- G@1 to G@2 is +1.4 pp against the previous run's +0.8 -- so two independent
+runs now show a rising segment, and the better-augmented one rises more.
+
+**Where DINO stands after four stacked interventions:**
+
+| run | added | best k=10 | best k=20 | gap at k=20 |
+|---|---|---|---|---|
+| A' | plain, Art's 600 clips | 31.6% | 33.8% | -1.3 |
+| A'-div | 1,407 clips | 26.1% | 27.4% | -7.7 |
+| DL | + freeze9 + warm head | 29.5% | 33.5% | -1.6 |
+| **G** | **+ grayscale 0.6** | **31.7%** | **34.3%** | **-0.8** |
+
+**G@2 is the best DINO checkpoint here and sits 0.8 pp from A at k=20**, but
+does not take the project record: DoRA's LP-FT keeps it with L@1 at **35.0%**
+against A's 35.1%.
+
+**Fifth rank dissociation.** G ends at rank 16.3 against the previous run's
+13.5 -- better preserved -- yet scores lower (22.2% vs 23.3%), and `dim
+std/mean` hits **0.23**, the lowest in this project, in checkpoints 11 pp below
+A. Rank, `mean cos` and dim spread have each now been wrong in a different
+direction. Only the k-NN macro has tracked usefulness every time.
+
+### `--grayscale_prob` added to DoRA too, 8 Dec 2026
+
+DoRA's `main.py` line 489 has the identical `transforms.RandomGrayscale(p=0.2)`
+inside its own near-copy of `DataAugmentationDINO`, so `scripts/patch_dora.py`
+now makes the same three edits (signature, call site, transform) plus the flag.
+`RandomGrayscale` takes ONE decision per call, so all 8 frames of a window
+convert together, which is what a video wants; and since upstream already calls
+it on the same tensors, changing only the probability adds no runtime risk.
+
+**This is the experiment with the best remaining chance of C > A, and it is the
+only one that would answer the research question**, since C is DoRA and a DINO
+win answers nothing about video. DoRA's LP-FT already sits 0.1 pp from A at
+k=20 (35.0 vs 35.1) and grayscale was worth +2.2 pp at the peak on DINO.
+
+Two traps met while adding it, both now commented in the file:
+
+- **The guard must test the transform, not the flag name.** Edit 1 inserts
+  `NEW_ARGS`, which mentions `grayscale_prob`, so a guard reading
+  `if "grayscale_prob" not in src` is already false by the time the three
+  transform edits are reached. They were silently skipped, leaving a flag that
+  parses and does nothing -- the worst possible failure for an experiment,
+  since the run would look correct. The guard now tests `p=grayscale_prob`.
+- **`patch_dora.py` had no CRLF conversion**, because every earlier edit is a
+  line-local regex or a single-line anchor. The three new anchors are
+  multi-line, so `nl`/`conv()` were added, mirroring `patch_dino.py`. Verified
+  by patching both an LF and a CRLF copy of the vendored upstream: both apply
+  `grayscale_prob (3)`, both parse, idempotent, and `--revert` restores
+  byte-for-byte.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed

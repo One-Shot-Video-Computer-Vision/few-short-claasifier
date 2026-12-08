@@ -42,8 +42,54 @@ NEW_ARGS = '''    # ---- added by scripts/patch_dora.py (capstone fine-tuning) -
              'from, keeping epoch 0 and a fresh optimizer. For stage 2 of a '
              'head-warmup run; --pretrained_weights would discard the head and '
              'auto-resume would also restore the finished schedules.')
+    parser.add_argument('--grayscale_prob', default=0.2, type=float,
+        help='Probability a crop is converted to greyscale. Upstream 0.2 is '
+             "DINO's ImageNet value, where nearly every image is colour. Our "
+             'camera-trap test set is 61.8%% infrared greyscale in the query '
+             'split and 66.4%% in validation (measured 8 Dec 2026), and with '
+             'the reference pool 49.7%% greyscale, half of all '
+             'reference-to-query comparisons cross the colour boundary -- '
+             'while MammalNet is colour YouTube footage. Unlike '
+             '--freeze_blocks and --init_from, which limit damage and so have '
+             'model A as their ceiling, this adds an invariance the task needs '
+             'and has no such ceiling. Measured on DINO: +2.2 pp at the peak. '
+             '0.2 is upstream behaviour.')
     # ---------------------------------------------------------------
     return parser'''
+
+# Three edits that carry --grayscale_prob through to the transform. DoRA's
+# DataAugmentationDINO is a near-copy of DINO's, so these mirror
+# scripts/patch_dino.py. Unlike the edits below they are multi-line plain
+# replacements, so they go through conv() for CRLF (CLAUDE.md section 11.8).
+OLD_GSIG = """class DataAugmentationDINO(object):
+    def __init__(self, global_crops_scale, local_crops_scale, local_crops_number):"""
+
+NEW_GSIG = """class DataAugmentationDINO(object):
+    def __init__(self, global_crops_scale, local_crops_scale, local_crops_number,
+                 grayscale_prob=0.2):"""
+
+OLD_GCALL = """    transform = DataAugmentationDINO(
+        args.global_crops_scale,
+        args.local_crops_scale,
+        args.local_crops_number,
+    )"""
+
+NEW_GCALL = """    transform = DataAugmentationDINO(
+        args.global_crops_scale,
+        args.local_crops_scale,
+        args.local_crops_number,
+        args.grayscale_prob,
+    )"""
+
+OLD_GRAY = """            transforms.RandomGrayscale(p=0.2),"""
+
+NEW_GRAY = """            # ---- patched by scripts/patch_dora.py ----
+            # 0.2 upstream, which is DINO's ImageNet value. The camera-trap
+            # queries are 61.8% infrared greyscale, so --grayscale_prob 0.6
+            # matches the fine-tuning distribution to the test distribution.
+            # RandomGrayscale makes ONE decision per call, so all 8 frames of
+            # a window are converted together, which is what a video wants.
+            transforms.RandomGrayscale(p=grayscale_prob),"""
 
 NEW_DATASET = '''    # ---- patched by scripts/patch_dora.py ----
     # A directory of clips (our MammalNet data) uses MammalNetClipDataset;
@@ -165,12 +211,38 @@ def main():
     # Python rewrites LF as CRLF on Windows and `diff` reports every line
     # as changed, which makes the patch impossible to review.
     src = open(orig, encoding="utf-8", newline="").read()
+
+    # The regex edits below are line-local and match either line ending, but a
+    # multi-line plain search string written with "\n" is not found in a CRLF
+    # file at all: str.count() returns 0 and the failure reads as a missing
+    # anchor rather than a line-ending mismatch (CLAUDE.md section 11.8).
+    nl = "\r\n" if "\r\n" in src else "\n"
+
+    def conv(s):
+        return s.replace("\n", nl) if nl != "\n" else s
+
     applied = []
 
     # 1. new argparse flags, inserted before `return parser`
     if "--pretrained_weights" not in src:
         src, n = re.subn(r"\n    return parser", "\n" + NEW_ARGS, src, count=1)
         applied.append(f"argparse flags ({n})")
+
+    # 1b. --grayscale_prob reaching the augmentation: three anchored edits.
+    # Test the transform, not the flag name: edit 1 has just inserted NEW_ARGS,
+    # which mentions grayscale_prob, so a bare name test is already false here
+    # and silently skips all three edits -- leaving a flag that parses and does
+    # nothing, which is the worst possible failure for an experiment.
+    if "p=grayscale_prob" not in src:
+        for _old, _new, _label in ((OLD_GSIG, NEW_GSIG, "aug signature"),
+                                   (OLD_GCALL, NEW_GCALL, "aug call site"),
+                                   (OLD_GRAY, NEW_GRAY, "grayscale transform")):
+            _o = conv(_old)
+            if src.count(_o) != 1:
+                sys.exit(f"anchor for {_label} found {src.count(_o)} times, "
+                         "need 1")
+            src = src.replace(_o, conv(_new), 1)
+        applied.append("grayscale_prob (3)")
 
     # 2. dataset construction
     if "MammalNetClipDataset" not in src:

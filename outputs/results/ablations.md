@@ -35,6 +35,7 @@ filter, `--batch_size_per_gpu 8`, `--windows_per_clip 4`, `--frame_per_clip 8`,
 | **A'** | `Aprime` | 11 | -- (DINO) | 0.0005 (1.56e-5) | DINO on the same frames: `main_dino.py` + `patch_dino.py` |
 | **A'-div** | `Aprime_div` | 11 | -- (DINO) | 0.0005 (1.56e-5) | same, on 1,407 clips instead of 600 (`data/frames_div`) |
 | **DL** | `Adiv_lpft_s2` | 11 | 9 (+ LP) | 0.0005 (1.56e-5) | DINO, 1,407 clips, freeze9 AND a warmed head |
+| **G** | `Agray_lpft_s2` | 11 | 9 (+ LP) | 0.0005 (1.56e-5) | same again, plus `--grayscale_prob 0.6` |
 
 All five rows have been run and measured. Every run used Art's 758 segments,
 `--windows_per_clip 4` (2,402 clean windows, 300 steps/epoch), `--step_between_clips 5`,
@@ -492,6 +493,86 @@ moves the "wrong" way too (0.395 -> 0.405 while accuracy improves).
 DoRA's LP-FT still holds the record at k=20, essentially a tie with A. DL is
 the best DINO has managed but does not take the overall record.
 
+## Table 9 - matching the greyscale rate to the test set, 8 Dec 2026
+
+`--grayscale_prob 0.6` instead of upstream's 0.2, everything else identical to
+Table 8: DINO, 1,407 clips, freeze9 + a warmed head, batch 8, peak lr
+1.5625e-5, warmup 9.09%, `--saveckp_freq 1`. One factor.
+
+Why 0.6: measured over every downloaded camera-trap image by testing R==G==B
+at the 99th percentile of per-pixel channel spread.
+
+| split | images | greyscale |
+|---|---|---|
+| query | 3,300 | **61.8%** |
+| validation | 1,628 | 66.4% |
+| reference_candidate | 326 | 49.7% |
+| MammalNet frames as DINO augments them | -- | **20%** |
+
+| ckpt | steps | k=10 | k=20 | eff. rank | mean cos |
+|---|---|---|---|---|---|
+| **A** | -- | **33.6%** | **35.1%** | **28.9** | 0.344 |
+| G@0 | 1,407 | 30.6% | 33.9% | 26.1 | 0.391 |
+| G@1 | 2,814 | 30.3% | 33.5% | 22.6 | 0.396 |
+| **G@2** | 4,221 | **31.7%** | **34.3%** | 21.2 | 0.401 |
+| G@3 | 5,628 | 28.7% | 31.5% | 19.6 | 0.400 |
+| G@4 | 7,035 | 23.2% | 25.5% | 19.1 | 0.382 |
+| G@5 | 8,442 | 21.6% | 23.7% | 18.3 | 0.377 |
+| G@6 | 9,849 | 22.3% | 23.1% | 17.8 | 0.384 |
+| G@8 | 12,663 | 22.5% | 23.2% | 16.4 | 0.396 |
+| G@10 | 15,477 | 22.2% | 23.2% | 16.3 | 0.398 |
+
+### It helps early and hurts late, and the sign flip is the finding
+
+| epoch | steps | p=0.2 (DL) | **p=0.6 (G)** | k=10 | k=20 |
+|---|---|---|---|---|---|
+| 0 | 1,407 | 28.7% | **30.6%** | **+1.9** | **+2.6** |
+| 2 | 4,221 | 29.5% | **31.7%** | **+2.2** | **+0.8** |
+| 4 | 7,035 | 25.6% | 23.2% | **-2.4** | **-4.6** |
+| 6 | 9,849 | 24.0% | 22.3% | -1.7 | -4.0 |
+| 8 | 12,663 | 23.8% | 22.5% | -1.3 | -2.4 |
+| 10 | 15,477 | 23.3% | 22.2% | -1.1 | -3.3 |
+
+**+2.2 pp at the peak, -2.4 pp by epoch 4.** The reading that fits: throwing
+away colour 60% of the time buys an invariance the task needs, and the test set
+is 62% greyscale so that is worth real accuracy -- but 38% of the queries are
+in colour, and with a long enough budget the model stops being able to use
+colour at all, which costs more than the invariance is worth. The peak is early
+either way, so the gain is the part that matters.
+
+### The peak is epoch 2, and that is now measured rather than assumed
+
+Table 8 noted that `--saveckp_freq 2` had skipped epochs 1 and 3, leaving the
+maximum somewhere in 1,407-7,035 steps. With every epoch saved: G@0 30.6,
+**G@1 30.3, G@2 31.7**, G@3 28.7. So epoch 2 really is the maximum, epoch 1 is
+a dip, and `--saveckp_freq 2` had not missed anything.
+
+**The rise is confirmed and larger than Table 8's.** G@1 -> G@2 is **+1.4 pp**
+against DL@0 -> DL@2's +0.8, so two independent runs now show a rising segment
+and the one with the better augmentation rises more.
+
+### Where DINO now stands, after four stacked interventions
+
+| run | change added | best k=10 | best k=20 | gap at k=20 |
+|---|---|---|---|---|
+| A' | -- (plain, Art's 600 clips) | 31.6% | 33.8% | -1.3 |
+| A'-div | 1,407 clips | 26.1% | 27.4% | -7.7 |
+| DL | + freeze9 + warm head | 29.5% | 33.5% | -1.6 |
+| **G** | **+ grayscale 0.6** | **31.7%** | **34.3%** | **-0.8** |
+| **A** | -- | **33.6%** | **35.1%** | -- |
+
+**G@2 is the best DINO checkpoint in this project and sits 0.8 pp from A at
+k=20.** It does not take the overall record: DoRA's LP-FT still holds it with
+L@1 at **35.0%** against A's 35.1%, a 0.1 pp gap.
+
+### Fifth rank dissociation
+
+G ends at effective rank **16.3** against DL's 13.5 -- a better-preserved
+representation -- yet G's final accuracy is **lower** (22.2% vs 23.3%). And
+`dim std/mean` reaches **0.23** in late G checkpoints, the lowest figure
+anywhere in this project, in checkpoints that score 11 pp below A. Rank, cos
+and dim spread have now each been wrong in a different direction.
+
 ## What these ablations support, and what they do not
 
 | claim | supported? |
@@ -516,6 +597,9 @@ the best DINO has managed but does not take the overall record.
 | the freeze and warm-head remedies transfer from DoRA to DINO | **yes -- +2.1 to +6.2 pp on the diverse data** |
 | fine-tuning can only ever subtract from A | **no longer established -- DL@2 beats DL@0, the first rising segment measured** |
 | effective rank measures usefulness | **no -- it falls 18% from DL@0 to DL@2 while accuracy rises** |
+| matching the greyscale rate to the test set helps | **yes -- +2.2 pp at the peak, and it is the only lever tried with no model-A ceiling** |
+| it helps at every budget | **no -- the sign flips, -2.4 pp by epoch 4** |
+| the peak was missed by saveckp_freq 2 | **no -- every epoch measured, epoch 2 is the maximum** |
 | the learning rate was too high | **no -- only freezing was tested** |
 
 Four things differ between A and C at once -- data (ImageNet stills ->
