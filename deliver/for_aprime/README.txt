@@ -110,6 +110,10 @@ RELATED, BUT NOT PART OF THIS HANDOFF
   frames_art.tar: 1,407 distinct clips instead of 600, with frames per clip
   (8.0 vs 7.1), short side (288) and file size (40 vs 38 KB) all matched.
 
+  Measured by YouTube id, 179 of Art's 600 videos also appear in frames_div
+  (30% of Art's), and 1,170 of frames_div's 1,349 videos are new (87%), so it
+  is a diversity change rather than denser sampling of the same material.
+
   It is NOT a Task 2 deliverable and Task 2 should not train on it: model C
   trained on Art's clips, so A' must use Art's frames or the C vs A'
   comparison stops meaning anything. It sits under data/ rather than deliver/

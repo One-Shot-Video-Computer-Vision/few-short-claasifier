@@ -1482,8 +1482,21 @@ identical, which is the whole reason for choosing 11. Epoch 2 (4,221 steps) and
 epoch 4 (7,035) bracket A''s final 5,885. Cost at A''s measured 0.158 s/step:
 **~41 min**.
 
-Only 202 of 1,350 YouTube videos overlap between the two bundles (15%), so
-these are genuinely new scenes rather than the same ones sampled more densely.
+**Overlap between the two frame bundles, measured by YouTube id** (ours are
+named `<ytid>_<segment>`, Art's bare `<ytid>`, so a raw filename comparison
+undercounts it and gave a wrong 2% on the first try):
+
+| | videos | shared with the other | new |
+|---|---|---|---|
+| Art `frames_art` | 600 | **179 (30%)** | -- |
+| ours `frames_div` | 1,349 | 179 (13%) | **1,170 (87%)** |
+
+So 87% of our scenes are ones Art's bundle does not have, which is what makes
+this a diversity change rather than denser sampling of the same material.
+Combined they would be 1,770 unique videos and 15,542 images. (The "202 of
+1,350, 15%" figure recorded elsewhere in this file is a different pair of sets
+-- all 1,408 of our clips against the full MammalNet video list -- and is not
+the bundle-to-bundle overlap.)
 
 **No `--cuts_csv`, and that is correct rather than a shortcut.** The cut filter
 exists because DoRA tracks objects across the frames of a window and a shot
