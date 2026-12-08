@@ -1771,6 +1771,50 @@ Two traps met while adding it, both now commented in the file:
   `grayscale_prob (3)`, both parse, idempotent, and `--revert` restores
   byte-for-byte.
 
+### Which clip bundle? A tie, measured 8 Dec 2026
+
+The comparison that had never been run: **identical method, both bundles.**
+DINO + `--freeze_blocks 9` + LP-FT + `--grayscale_prob 0.6`, same init, batch
+8, peak lr 1.5625e-5, 11 epochs so warmup is 9.09% in both.
+
+| best ckpt | data | clips | k=10 | k=20 | at |
+|---|---|---|---|---|---|
+| **AG@0** | **Art** | 600 | **32.4%** | 33.9% | 535 steps |
+| **G@2** | **ours** | 1,407 | 31.7% | **34.3%** | 4,221 steps |
+
+**Art +0.7 pp at k=10, ours +0.4 pp at k=20.** One run each, no seed repeats:
+the two bundles are **indistinguishable** once the remedies are in place.
+
+**That is a finding, not a null result.** Scene diversity was measured at
+**+4.1 pp** -- but on the *plain* runs, where nothing stops the backbone from
+being overwritten. Freezing blocks 0-8 and warming the head limit how far the
+weights travel, and **the data matters less the less the model moves.** The
+effects are not additive; the remedies absorb most of what diversity bought.
+
+**So model C uses Art's clips**, and the reasons are now practical rather than
+about quality: Art's bundle is already uploaded, already scanned for scene cuts
+(`outputs/scene_cuts_art.csv`), and uniform at 5 fps. Our `data/clips` has
+mixed fps (30 x 1056, 25 x 174, 24 x 75, 15 x 26, ...), which matters because
+`--step_between_clips` counts FRAMES, and no cut scan covers all 1,408 clips.
+
+AG full curve: 32.4, 29.7, 28.4, 29.1, 27.8, 28.0, 27.9, 26.6, 26.1, 26.1,
+26.1 at k=10. Rank 27.0 at epoch 0 = **93% of A**, the highest of any
+fine-tuned DINO checkpoint, then settling at 18.4.
+
+**AG@0 is the best DINO checkpoint in this project at k=10** (-1.2 pp from A);
+G keeps the DINO k=20 record at 34.3%. Neither takes the overall record, which
+DoRA's LP-FT holds: L@0 **33.2%** at k=10, L@1 **35.0%** at k=20 against 35.1%.
+
+Where DINO got to, by intervention:
+
+| run | added | best k=10 | gap |
+|---|---|---|---|
+| Ap | plain, Art | 31.6% | -2.0 |
+| Ad | plain, ours | 26.1% | -7.5 |
+| DL | + freeze9 + warm head, ours | 29.5% | -4.1 |
+| G | + grayscale 0.6, ours | 31.7% | -1.9 |
+| **AG** | + grayscale 0.6, **Art** | **32.4%** | **-1.2** |
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed

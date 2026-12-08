@@ -54,6 +54,7 @@ every run peaks early and then gets worse.
 | **L** | DoRA + freeze 0-8 + LP-FT | Art 758 clips | **33.2%** | **35.0%** | 0 / 1 |
 | freeze9 | DoRA + freeze 0-8 | Art 758 clips | 33.2% | -- | 0 |
 | run 1 | DoRA, plain | Art 758 clips | 32.1% | 33.8% | 0 |
+| **AG** | DINO + freeze 0-8 + LP-FT + grayscale 0.6 | Art 600 clips | **32.4%** | 33.9% | 0 |
 | **G** | DINO + freeze 0-8 + LP-FT + grayscale 0.6 | **ours 1,407 clips** | **31.7%** | **34.3%** | 2 |
 | **A'** | **DINO, plain** | **Art 600 clips** | **31.6%** | **33.8%** | **0** |
 | DL | DINO + freeze 0-8 + LP-FT | ours 1,407 clips | 29.5% | 33.5% | 2 |
@@ -106,7 +107,15 @@ DoRA 12.7 (44% of A), DINO 6.7 (23%).
 | `--grayscale_prob 0.6` | the test set is 61.8% infrared greyscale; DINO's default p=0.2 is an ImageNet value | **+2.2 pp at the peak** (on DINO) |
 | 2.35x more distinct clips | scene diversity | **+4.1 pp at matched steps** (on DINO) |
 
-Together these took DINO from 17.1% to 31.7%.
+Together these took DINO from 17.1% to **32.4%**, which is 1.2 pp from A.
+
+**But the last row does not stack with the others.** Run with the identical
+method on both bundles, Art's 600 clips and our 1,407 come out **tied** --
+32.4% / 33.9% against 31.7% / 34.3%, one run each. Scene diversity was worth
++4.1 pp on the *plain* runs, where nothing stops the backbone from being
+overwritten; freezing blocks 0-8 and warming the head limit how far the weights
+travel, and the data matters less the less the model moves. **Use Art's
+bundle** -- it is smaller, already uploaded, and the choice costs nothing.
 
 **3. "Train for longer" is dead, measured three ways.** Every run peaks at
 epoch 0-2 and declines. LP-FT reaches a fixed point -- effective rank 19.1 at

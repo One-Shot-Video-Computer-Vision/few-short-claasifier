@@ -36,6 +36,7 @@ filter, `--batch_size_per_gpu 8`, `--windows_per_clip 4`, `--frame_per_clip 8`,
 | **A'-div** | `Aprime_div` | 11 | -- (DINO) | 0.0005 (1.56e-5) | same, on 1,407 clips instead of 600 (`data/frames_div`) |
 | **DL** | `Adiv_lpft_s2` | 11 | 9 (+ LP) | 0.0005 (1.56e-5) | DINO, 1,407 clips, freeze9 AND a warmed head |
 | **G** | `Agray_lpft_s2` | 11 | 9 (+ LP) | 0.0005 (1.56e-5) | same again, plus `--grayscale_prob 0.6` |
+| **AG** | `Aart_gray_lpft_s2` | 11 | 9 (+ LP) | 0.0005 (1.56e-5) | identical to G but on **Art's** frames: the data comparison |
 
 All five rows have been run and measured. Every run used Art's 758 segments,
 `--windows_per_clip 4` (2,402 clean windows, 300 steps/epoch), `--step_between_clips 5`,
@@ -573,6 +574,81 @@ representation -- yet G's final accuracy is **lower** (22.2% vs 23.3%). And
 anywhere in this project, in checkpoints that score 11 pp below A. Rank, cos
 and dim spread have now each been wrong in a different direction.
 
+## Table 10 - which clip bundle? Measured at identical method, 8 Dec 2026
+
+The one comparison the project had never run: **the same method on both frame
+bundles.** DINO + `--freeze_blocks 9` + LP-FT + `--grayscale_prob 0.6`, same
+init, same batch 8, same peak lr 1.5625e-5, same 11 epochs so warmup is 9.09%
+of training in both, `--saveckp_freq 1`. Only the data differs.
+
+| ckpt | steps | k=10 | k=20 | eff. rank | mean cos |
+|---|---|---|---|---|---|
+| **A** | -- | **33.6%** | **35.1%** | **28.9** | 0.344 |
+| **AG@0** | 535 | **32.4%** | **33.9%** | **27.0 = 93% of A** | 0.368 |
+| AG@1 | 1,070 | 29.7% | 32.0% | 23.1 | 0.408 |
+| AG@2 | 1,605 | 28.4% | 31.8% | 20.3 | 0.427 |
+| AG@3 | 2,140 | 29.1% | 30.2% | 18.8 | 0.432 |
+| AG@4 | 2,675 | 27.8% | 29.8% | 18.3 | 0.424 |
+| AG@6 | 3,745 | 27.9% | 28.9% | 18.2 | 0.407 |
+| AG@10 | 5,885 | 26.1% | 28.4% | 18.4 | 0.403 |
+
+### The answer is a tie, and that settles the question
+
+| best checkpoint | data | clips | k=10 | k=20 | at |
+|---|---|---|---|---|---|
+| **AG@0** | **Art** | 600 | **32.4%** | 33.9% | 535 steps |
+| **G@2** | **ours** | 1,407 | 31.7% | **34.3%** | 4,221 steps |
+
+**Art wins k=10 by 0.7 pp, ours wins k=20 by 0.4 pp.** One run each, no seed
+repeats, so these two bundles are **indistinguishable** once the remedies are
+in place.
+
+**That is a real finding, not a null.** Table 7 measured scene diversity as
+worth **+4.1 pp** -- but on the *plain* runs, where nothing stops the backbone
+from being overwritten. Freezing blocks 0-8 and warming the head limit how far
+the weights travel, and **the data has less opportunity to matter the less the
+model moves.** The two effects are not additive; the remedies absorb most of
+what diversity was buying.
+
+So the practical conclusion for model C: **use Art's clips**, because the data
+choice costs nothing and Art's bundle is the one already uploaded, already
+scanned for scene cuts (`outputs/scene_cuts_art.csv`), and already uniform at
+5 fps. Our own `data/clips` has mixed fps (30/25/24/15), which matters because
+`--step_between_clips` counts FRAMES, and no cut scan covering all 1,408.
+
+### The curve shapes differ, and the schedule explains it
+
+AG declines from its first checkpoint; G rose to epoch 2. At the same
+**fraction** of training the two cross over twice:
+
+| fraction | AG (Art) | G (ours) | k=10 diff |
+|---|---|---|---|
+| 0.09 | **32.4%** | 30.6% | **+1.8** |
+| 0.27 | 28.4% | **31.7%** | **-3.3** |
+| 0.45 | **27.8%** | 23.2% | **+4.6** |
+| 1.00 | **26.1%** | 22.2% | **+3.9** |
+
+Art is ahead at the very start and from the middle onward; ours is ahead only
+around epoch 2. With one run each this is not worth a mechanism, beyond noting
+that Art's 535-step epochs sample the early region five times more finely --
+AG@0 sits at 535 steps where G's first checkpoint is already at 1,407, past
+where AG has begun to fall.
+
+### Where DINO now stands
+
+| run | added | best k=10 | best k=20 | gap at k=10 |
+|---|---|---|---|---|
+| Ap | plain, Art | 31.6% | 33.8% | -2.0 |
+| Ad | plain, ours | 26.1% | 27.4% | -7.5 |
+| DL | + freeze9 + warm head, ours | 29.5% | 33.5% | -4.1 |
+| G | + grayscale 0.6, ours | 31.7% | **34.3%** | -1.9 |
+| **AG** | + grayscale 0.6, **Art** | **32.4%** | 33.9% | **-1.2** |
+
+**AG@0 is the best DINO checkpoint in this project at k=10** and keeps 93% of
+A's effective rank, the highest of any fine-tuned DINO checkpoint. G keeps the
+DINO k=20 record at 34.3%. Neither takes the overall record, which DoRA's
+LP-FT holds: L@0 **33.2%** at k=10 and L@1 **35.0%** at k=20 against A's 35.1%.
+
 ## What these ablations support, and what they do not
 
 | claim | supported? |
@@ -600,6 +676,8 @@ and dim spread have now each been wrong in a different direction.
 | matching the greyscale rate to the test set helps | **yes -- +2.2 pp at the peak, and it is the only lever tried with no model-A ceiling** |
 | it helps at every budget | **no -- the sign flips, -2.4 pp by epoch 4** |
 | the peak was missed by saveckp_freq 2 | **no -- every epoch measured, epoch 2 is the maximum** |
+| the 1,407-clip bundle beats Art's 600 | **no -- a tie at identical method: +0.7 pp at k=10 to Art, +0.4 at k=20 to ours** |
+| scene diversity is worth +4.1 pp whatever else is done | **no -- that was measured on the plain runs; the freeze and warm head absorb most of it** |
 | the learning rate was too high | **no -- only freezing was tested** |
 
 Four things differ between A and C at once -- data (ImageNet stills ->
