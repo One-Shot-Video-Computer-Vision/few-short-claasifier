@@ -72,10 +72,14 @@ dialog::backdrop{background:#000b}
         <div class="row" id="models" style="margin-top:6px"></div>
       </div>
       <div>
+        <div class="lbl">ภาพตัวอย่างต่อสปีชีส์ (k)</div>
+        <div class="row" id="ks" style="margin-top:6px"></div>
+      </div>
+      <div>
         <div class="lbl">ภาพตัวอย่าง</div>
         <div class="row" style="margin-top:6px">
-          <button id="shuffle">สุ่มใหม่ทั้งหมด</button>
-          <button id="allcolour">เลือกเฉพาะภาพสี</button>
+          <button id="shuffle">สุ่มใหม่</button>
+          <button id="allcolour">เฉพาะภาพสี</button>
         </div>
       </div>
     </div>
@@ -84,7 +88,7 @@ dialog::backdrop{background:#000b}
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <b>1. ภาพตัวอย่าง (reference)</b>
-      <span class="note">แตะที่สปีชีส์เพื่อเปลี่ยนภาพ · <span style="color:var(--acc)">IR</span> = ภาพอินฟราเรดกลางคืน</span>
+      <span class="note">แตะที่สปีชีส์เพื่อเลือกภาพเอง · <span style="color:var(--acc)">IR</span> = อินฟราเรดกลางคืน · <b style="color:var(--ink)">×n</b> = ใช้ n ใบเฉลี่ยกัน</span>
     </div>
     <div class="note" id="refnote" style="margin-bottom:10px"></div>
     <div class="grid" id="refs"></div>
@@ -116,31 +120,35 @@ dialog::backdrop{background:#000b}
     ชุดย่อ 264 ภาพ ภาพตัวอย่างให้เลือก 8 ใบต่อสปีชีส์<br>
     บนชุดย่อนี้ โมเดล A ได้ <b style="color:var(--ink)">16.5% ± 3.3</b> เฉลี่ยจากการสุ่ม 200 ครั้ง
     (ในรายงานใช้ 3,300 ภาพ ตัวอย่าง 30 ใบต่อสปีชีส์ ได้ 19.1% ± 3.1) — ต่างกันเพราะชุดย่อเล็กกว่า<br>
-    กด “สุ่มใหม่ทั้งหมด” ซ้ำ ๆ จะเห็นว่าตัวเลขแกว่งหลาย % — <b style="color:var(--ink)">การเลือกภาพตัวอย่างใบเดียวสำคัญมาก</b>
-    นี่คือเหตุผลที่รายงานต้องเฉลี่ยหลายรอบ ไม่ใช่เลือกภาพสวย ๆ ใบเดียว
+    กด “สุ่มใหม่” ซ้ำ ๆ ที่ k=1 จะเห็นตัวเลขแกว่งหลาย % — <b style="color:var(--ink)">การเลือกภาพตัวอย่างใบเดียวสำคัญมาก</b>
+    นี่คือเหตุผลที่รายงานต้องเฉลี่ยหลายรอบ ไม่ใช่เลือกภาพสวย ๆ ใบเดียว<br>
+    แล้วลองเพิ่ม <b style="color:var(--ink)">k</b> เป็น 5 — ความแม่นขึ้นและแกว่งน้อยลง เพราะ prototype
+    เฉลี่ยจากหลายใบ (ในรายงาน k=1 ได้ 19.1% ± 3.1 · k=5 ได้ 24.4% ± 2.6)
     <button id="about" style="margin-top:10px">เกี่ยวกับโมเดล</button>
   </div>
 </div>
 
 <dialog id="dlg"></dialog>
+<dialog id="pick"></dialog>
 
 <script>
 const MODELS = ["A"];
-let D=null, F={}, pick={}, model=MODELS[0], filt="all";
+const KS = [1, 2, 3, 5, 8];
+let D=null, F={}, sel={}, model=MODELS[0], filt="all", K=1, openCls=null;
 
 const cosDot=(a,b,d)=>{let s=0;for(let i=0;i<d;i++)s+=a[i]*b[i];return s;};
 
 function tileStyle(cls,k){
   // Percentage background-position, not pixels. With background-size
   // (cols*100)% the sheet is an exact integer multiple of the tile box, so
-  // 0%..100% lands precisely on tile boundaries and the sprite stays aligned
-  // at every screen width. Pixel offsets would only be right if the tile were
-  // rendered at its source size, which a responsive grid never guarantees.
+  // 0%..100% lands precisely on tile boundaries at every screen width.
   const c=D.cols, rows=1+Math.ceil(D.n_qry/c);
   const px=(k%c)/(c-1)*100, py=Math.floor(k/c)/(rows-1)*100;
   return `background-image:url(sprites/${cls}.jpg);background-size:${c*100}% ${rows*100}%;`
         +`background-position:${px}% ${py}%;`;
 }
+
+function idxOf(cls,k){ return D.byClass[cls][k]; }
 
 function vec(i){
   const d=D.dim, a=F[model], v=new Float32Array(d);
@@ -151,13 +159,22 @@ function vec(i){
   return v;
 }
 
-function idxOf(cls,k){ return D.byClass[cls][k]; }
+// Mean of the chosen unit vectors, re-normalised. This is exactly what
+// cvdora/oneshot.py prototypes_from() does, so k>1 here is the same few-shot
+// prototype the report measures, not a different recipe.
+function proto(cls){
+  const d=D.dim, m=new Float32Array(d), ks=sel[cls];
+  for(const k of ks){ const v=vec(idxOf(cls,k)); for(let j=0;j<d;j++) m[j]+=v[j]; }
+  let n=0;
+  for(let j=0;j<d;j++){ m[j]/=ks.length; n+=m[j]*m[j]; }
+  n=Math.sqrt(n)||1;
+  for(let j=0;j<d;j++) m[j]/=n;
+  return m;
+}
 
 function classify(){
-  const d=D.dim;
-  const protos=D.classes.map(c=>vec(idxOf(c,pick[c])));
-  let ok=0;
-  const res=[];
+  const d=D.dim, protos=D.classes.map(proto);
+  let ok=0; const res=[];
   for(const q of D.queries){
     const v=vec(q.i);
     let best=0,bs=-2;
@@ -169,22 +186,31 @@ function classify(){
   return {res, acc:100*ok/D.queries.length, ok};
 }
 
+function kLabel(){
+  const ns=[...new Set(D.classes.map(c=>sel[c].length))];
+  return ns.length===1 ? `k = ${ns[0]}` : `k ผสม (${Math.min(...ns)}–${Math.max(...ns)})`;
+}
+
 function render(){
   const {res,acc,ok}=classify();
   document.getElementById("acc").textContent=acc.toFixed(1);
   document.getElementById("accsub").textContent=
-    `ถูก ${ok} จาก ${D.queries.length} ภาพ · สุ่มได้ 9.1%`;
+    `${kLabel()} · ถูก ${ok} จาก ${D.queries.length} ภาพ · สุ่มได้ 9.1%`;
+  document.querySelectorAll("[data-k]").forEach(b=>{
+    b.className = (+b.dataset.k===K) ? "on" : "";
+  });
 
   const refs=document.getElementById("refs");
   refs.innerHTML="";
   D.classes.forEach((c,ci)=>{
-    const k=pick[c], it=D.items[idxOf(c,k)];
+    const ks=sel[c], it=D.items[idxOf(c,ks[0])];
     const el=document.createElement("div");
     el.className="sp";
-    el.innerHTML=`<div style="position:relative"><span class="tile" style="${tileStyle(c,k)}"></span>`
+    el.innerHTML=`<div style="position:relative"><span class="tile" style="${tileStyle(c,ks[0])}"></span>`
       +(it.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
+      +(ks.length>1?`<span class="badge" style="left:auto;right:5px">×${ks.length}</span>`:"")
       +`</div><div class="nm"><b>${D.thai[ci]}</b>${c}</div>`;
-    el.onclick=()=>{pick[c]=(pick[c]+1)%D.n_ref;render();};
+    el.onclick=()=>openPicker(c);
     refs.appendChild(el);
   });
 
@@ -219,23 +245,71 @@ function render(){
   });
 }
 
-function shuffle(){
-  D.classes.forEach(c=>{pick[c]=Math.floor(Math.random()*D.n_ref);});
+function openPicker(cls){
+  openCls=cls;
+  const d=document.getElementById("pick");
+  const ci=D.classes.indexOf(cls);
+  let tiles="";
+  for(let k=0;k<D.n_ref;k++){
+    const on=sel[cls].includes(k), ir=D.items[idxOf(cls,k)].ir;
+    tiles+=`<div class="q ${on?"ok":""}" data-t="${k}" style="cursor:pointer">`
+      +`<span class="tile" style="${tileStyle(cls,k)}"></span>`
+      +(ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
+      +(on?`<div class="cap">✓ ใช้</div>`:"")+`</div>`;
+  }
+  d.innerHTML=`<h3 style="margin:0 0 4px">${D.thai[ci]} <span class="note">${cls}</span></h3>`
+    +`<p class="note" style="margin:0 0 12px">แตะเพื่อเลือก/ไม่เลือก · ต้องเหลือไว้อย่างน้อย 1 ใบ `
+    +`<b style="color:var(--ink)">เลือกอยู่ ${sel[cls].length} ใบ</b></p>`
+    +`<div class="qgrid">${tiles}</div>`
+    +`<div class="row" style="justify-content:flex-end;margin-top:14px">`
+    +`<button data-close>ปิด</button></div>`;
+  d.querySelectorAll("[data-t]").forEach(el=>el.onclick=()=>{
+    const k=+el.dataset.t, cur=sel[cls];
+    if(cur.includes(k)){ if(cur.length>1) sel[cls]=cur.filter(x=>x!==k); }
+    else sel[cls]=[...cur,k].sort((a,b)=>a-b);
+    render(); openPicker(cls);
+  });
+  d.querySelector("[data-close]").onclick=()=>d.close();
+  if(!d.open) d.showModal();
+}
+
+function setK(k){
+  K=k;
+  D.classes.forEach(c=>{
+    sel[c]=Array.from({length:Math.min(k,D.n_ref)},(_,i)=>i);
+  });
+  note("");
   render();
 }
+
+function shuffle(){
+  D.classes.forEach(c=>{
+    const idx=[...Array(D.n_ref).keys()];
+    for(let i=idx.length-1;i>0;i--){
+      const j=Math.floor(Math.random()*(i+1));
+      [idx[i],idx[j]]=[idx[j],idx[i]];
+    }
+    sel[c]=idx.slice(0,Math.min(K,D.n_ref)).sort((a,b)=>a-b);
+  });
+  note("");
+  render();
+}
+
 function allColour(){
   const none=[];
   D.classes.forEach((c,ci)=>{
-    let hit=-1;
-    for(let k=0;k<D.n_ref;k++) if(!D.items[idxOf(c,k)].ir){hit=k;break;}
-    if(hit<0) none.push(D.thai[ci]); else pick[c]=hit;
+    const col=[];
+    for(let k=0;k<D.n_ref && col.length<K;k++) if(!D.items[idxOf(c,k)].ir) col.push(k);
+    if(!col.length) none.push(D.thai[ci]); else sel[c]=col;
   });
   render();
-  document.getElementById("refnote").innerHTML = none.length
+  note(none.length
     ? `⚠ <b style="color:var(--ink)">${none.join(" และ ")}</b> ไม่มีภาพสีให้เลือกเลย `
       +`— ในชุดข้อมูลจริง สัตว์พวกนี้ถูกถ่ายตอนกลางคืนแทบทั้งหมด จึงเหลือแต่ภาพ IR`
-    : "";
+    : "");
 }
+
+function note(h){ document.getElementById("refnote").innerHTML=h; }
 
 fetch("data.json").then(r=>{
   if(!r.ok) throw new Error("HTTP "+r.status);
@@ -257,7 +331,13 @@ fetch("data.json").then(r=>{
     b.onclick=()=>{model=m;[...mb.children].forEach(x=>x.className="");b.className="on";render();};
     mb.appendChild(b);
   });
-  D.classes.forEach(c=>pick[c]=0);
+  const kb=document.getElementById("ks");
+  KS.filter(k=>k<=D.n_ref).forEach(k=>{
+    const b=document.createElement("button");
+    b.textContent=k; b.dataset.k=k;
+    b.onclick=()=>setK(k);
+    kb.appendChild(b);
+  });
   document.getElementById("shuffle").onclick=shuffle;
   document.getElementById("allcolour").onclick=allColour;
   document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{
@@ -278,7 +358,7 @@ fetch("data.json").then(r=>{
       <div class="row" style="justify-content:flex-end"><button onclick="document.getElementById('dlg').close()">ปิด</button></div>`;
     d.showModal();
   };
-  render();
+  setK(1);
 }).catch(e=>{
   document.getElementById("accsub").innerHTML =
     `<b style="color:var(--bad)">โหลดข้อมูลไม่สำเร็จ</b> (${e.message}) — ลองรีเฟรชหน้านี้`;
