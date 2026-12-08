@@ -8,7 +8,7 @@ that: it is a from-scratch pretraining script, so every run would start from
 random weights, and it has no way to freeze part of the backbone or to carry a
 warmed-up head into a second stage.
 
-Six edits, all idempotent, all revertible (`--revert` restores the `.orig`):
+Seven edits, all idempotent, all revertible (`--revert` restores the `.orig`):
 
 1. `--pretrained_weights` in the argparse.
 2. Load that file into the RAW ViTs, before `MultiCropWrapper` and before the
@@ -25,7 +25,13 @@ Six edits, all idempotent, all revertible (`--revert` restores the `.orig`):
 5. `--init_from <checkpoint>`: load student, teacher and the DINO centre from a
    full training checkpoint without restoring the optimizer, the epoch counter
    or the schedules. This is what makes a two-stage LP-FT run possible.
-6. `torch.load(..., weights_only=False)` in `utils.py`, without which resume
+6. `--grayscale_prob`, defaulting to upstream's 0.2. The camera-trap test
+   images are 61.8% infrared greyscale (query split) against MammalNet's
+   colour YouTube footage, so at 0.2 the run never learns the colour
+   invariance that half of all reference-to-query comparisons need. This is
+   the only flag here that can in principle beat model A: 4 and 5 limit
+   damage, and their limit is A itself, whereas this one adds an invariance.
+7. `torch.load(..., weights_only=False)` in `utils.py`, without which resume
    fails on torch >= 2.6 -- and it fails AFTER an epoch has been paid for.
 
 4 and 5 exist so that the two remedies measured on DoRA -- freezing blocks 0-8
@@ -58,6 +64,15 @@ NEW_ARGS = '''    # ---- added by scripts/patch_dino.py (capstone model A') ----
         embedding and transformer blocks 0..N-1 of the student. N >= depth also
         freezes the final norm, leaving only the projection head trainable,
         which is stage 1 of an LP-FT run. 0 is upstream behaviour.""")
+    parser.add_argument('--grayscale_prob', default=0.2, type=float,
+                        help="""Probability that a crop is converted to
+        greyscale. Upstream's 0.2 is DINO's ImageNet value, where almost every
+        image is colour. Our camera-trap test set is 61.8% infrared greyscale
+        in the query split and 66.4% in validation (measured 8 Dec 2026 by
+        R==G==B over all 4,928 images), while MammalNet is colour YouTube
+        footage -- so at 0.2 the fine-tuning never learns the colour invariance
+        half of the reference-to-query comparisons actually need. 0.2 keeps
+        upstream behaviour.""")
     parser.add_argument('--init_from', default='', type=str,
                         help="""Full training checkpoint to copy student,
         teacher and the DINO centre from, WITHOUT restoring the optimizer, the
@@ -182,7 +197,7 @@ NEW_INIT_FROM = """    # ---- patched by scripts/patch_dino.py ----
 
 OLD_SIG = """    def __init__(self, global_crops_scale, local_crops_scale, local_crops_number):"""
 NEW_SIG = """    def __init__(self, global_crops_scale, local_crops_scale, local_crops_number,
-                 local_crops_size=96):"""
+                 local_crops_size=96, grayscale_prob=0.2):"""
 
 OLD_CALL = """        args.global_crops_scale,
         args.local_crops_scale,
@@ -192,7 +207,20 @@ NEW_CALL = """        args.global_crops_scale,
         args.local_crops_scale,
         args.local_crops_number,
         args.local_crops_size,
+        args.grayscale_prob,
     )"""
+
+OLD_GRAY = """            transforms.RandomGrayscale(p=0.2),"""
+
+NEW_GRAY = """            # ---- patched by scripts/patch_dino.py ----
+            # 0.2 upstream (ImageNet is colour); the camera-trap queries are
+            # 61.8% infrared greyscale, so --grayscale_prob 0.6 matches the
+            # fine-tuning distribution to the test distribution. Unlike
+            # --freeze_blocks and --init_from, which can only limit damage and
+            # so have model A as their ceiling, this one adds an invariance the
+            # task actually requires, and is therefore the only lever here that
+            # could in principle score ABOVE A.
+            transforms.RandomGrayscale(p=grayscale_prob),"""
 
 OLD_LOCAL = """        self.local_transfo = transforms.Compose([
             transforms.RandomResizedCrop(96, scale=local_crops_scale, interpolation=Image.BICUBIC),"""
@@ -252,6 +280,7 @@ def main():
         (OLD_SIG, NEW_SIG, "local crop signature"),
         (OLD_CALL, NEW_CALL, "local crop call site"),
         (OLD_LOCAL, NEW_LOCAL, "local crop transform"),
+        (OLD_GRAY, NEW_GRAY, "grayscale probability"),
     ]
     for old, new, label in edits:
         o = conv(old)
@@ -263,6 +292,7 @@ def main():
     applied.append("freeze_blocks (1)")
     applied.append("init_from (1)")
     applied.append("local_crops_size (3)")
+    applied.append("grayscale_prob (4)")
 
     open(main_py, "w", encoding="utf-8", newline="").write(src)
 

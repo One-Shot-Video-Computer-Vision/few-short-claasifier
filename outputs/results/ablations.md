@@ -34,6 +34,7 @@ filter, `--batch_size_per_gpu 8`, `--windows_per_clip 4`, `--frame_per_clip 8`,
 | **LP-FT s2** | `C_lpft_s2` | 10 | 9 | 0.0005 (1.56e-5) | `--init_from` s1: warm head |
 | **A'** | `Aprime` | 11 | -- (DINO) | 0.0005 (1.56e-5) | DINO on the same frames: `main_dino.py` + `patch_dino.py` |
 | **A'-div** | `Aprime_div` | 11 | -- (DINO) | 0.0005 (1.56e-5) | same, on 1,407 clips instead of 600 (`data/frames_div`) |
+| **DL** | `Adiv_lpft_s2` | 11 | 9 (+ LP) | 0.0005 (1.56e-5) | DINO, 1,407 clips, freeze9 AND a warmed head |
 
 All five rows have been run and measured. Every run used Art's 758 segments,
 `--windows_per_clip 4` (2,402 clean windows, 300 steps/epoch), `--step_between_clips 5`,
@@ -403,6 +404,94 @@ informative *within* one method and misleading *between* methods. That is the
 same conclusion this file reached for rank after freeze9, now confirmed twice
 more and extended to `mean cos`.
 
+## Table 8 - DINO with both remedies on the diverse data, 8 Dec 2026
+
+freeze9 + LP-FT + 1,407 clips, i.e. every fix measured in this project applied
+at once, on DINO. Stage 1 `--freeze_blocks 12 --freeze_last_layer 0` for 2
+epochs (2,814 steps), stage 2 `--init_from` + `--freeze_blocks 9` for 11 epochs
+(15,477 steps), batch 8, peak lr 1.5625e-5, warmup 9.09%.
+
+| ckpt | steps | k=10 | k=20 | eff. rank | mean cos | dim std/mean |
+|---|---|---|---|---|---|---|
+| **A** | -- | **33.6%** | **35.1%** | **28.9** | **0.344** | 0.26 |
+| DL@0 | 1,407 | 28.7% | 31.3% | **26.0 = 90% of A** | 0.395 | **0.24** |
+| **DL@2** | 4,221 | **29.5%** | **33.5%** | 21.2 | 0.405 | **0.24** |
+| DL@4 | 7,035 | 25.6% | 30.1% | 17.0 | 0.395 | 0.24 |
+| DL@6 | 9,849 | 24.0% | 27.1% | 14.5 | 0.407 | 0.24 |
+| DL@8 | 12,663 | 23.8% | 25.6% | 13.6 | 0.401 | 0.24 |
+| DL@10 | 15,477 | 23.3% | 26.5% | 13.5 | 0.399 | 0.24 |
+
+### The curve RISES first, which has never happened before
+
+**DL@2 beats DL@0: +0.8 pp at k=10 and +2.2 pp at k=20.** Every other run in
+this project peaks at its first measured checkpoint and declines from there:
+
+| run | first two measured points | direction |
+|---|---|---|
+| run 1 (DoRA) | 32.1 -> 27.8 | -4.3 |
+| freeze9 (DoRA) | 33.2 -> 31.1 | -2.1 |
+| LP-FT (DoRA) | 33.2 -> 32.5 | -0.7 |
+| A' (DINO, Art) | 31.6 -> 22.9 | -8.7 |
+| A'-div (DINO, 1,407 clips) | 26.1 -> 23.3 | -2.8 |
+| **DL (this run)** | **28.7 -> 29.5** | **+0.8** |
+
+That matters out of proportion to its size. Everything measured until now was
+consistent with "fine-tuning can only subtract, and the best any fix can do is
+subtract less" -- which is provable for `--freeze_blocks` and for lowering the
+lr, since their limit is model A itself. **A rising segment is the first
+evidence that this fine-tuning can ADD something**, and adding is the only way
+a configuration could ever score above A.
+
+Caveats, stated plainly: one run, no seed repeats, and +0.8 pp at k=10 is
+small enough to be noise on its own. What makes it worth recording is that
+k=20 moves +2.2 pp in the same direction, and that the alternative -- a peak at
+epoch 0 -- is what all five previous runs did.
+
+**The peak was not measured.** `--saveckp_freq 2` saved epochs 0, 2, 4, ...,
+so epochs 1 and 3 do not exist and the true maximum lies somewhere in
+1,407-7,035 steps. That is the cheapest open measurement left.
+
+### The remedies work on the diverse data, at every step budget
+
+| epoch | steps | A'-div (plain) | **DL (freeze9+LP-FT)** | gain |
+|---|---|---|---|---|
+| 0 | 1,407 | 26.1% | **28.7%** | **+2.6** |
+| 2 | 4,221 | 23.3% | **29.5%** | **+6.2** |
+| 4 | 7,035 | 19.7% | **25.6%** | **+5.9** |
+| 6 | 9,849 | 19.2% | **24.0%** | **+4.8** |
+| 8 | 12,663 | 21.0% | **23.8%** | **+2.8** |
+| 10 | 15,477 | 21.2% | **23.3%** | **+2.1** |
+
+So the two remedies transfer from DoRA to DINO: they were worth +9.3 and
++2.2 pp there, and here they are worth +2.1 to +6.2 pp depending on the budget.
+
+**And they protect the representation far more than they protect the accuracy.**
+Effective rank at 1,407 steps is **26.0 against A'-div's 7.4** -- 90% of A's
+28.9 against 25% -- and `dim std/mean` is **0.24 in every DL checkpoint**, the
+lowest figure in this project, A's own 0.26 included. This is by a wide margin
+the healthiest fine-tuned representation produced here.
+
+### Fourth dissociation, and the cleanest one: rank falls while accuracy rises
+
+Within this single run, from DL@0 to DL@2, effective rank drops **26.0 -> 21.2**
+(-18%) while k-NN macro **rises** 28.7% -> 29.5% and k=20 rises 31.3% -> 33.5%.
+
+Earlier dissociations were between runs and could be argued away as a
+method difference. This one is two checkpoints of one run, 2,814 steps apart.
+**Effective rank is not a measure of usefulness.** Nor is `mean cos`, which
+moves the "wrong" way too (0.395 -> 0.405 while accuracy improves).
+
+### Still below A, and by how much
+
+| | k=10 | k=20 |
+|---|---|---|
+| A | 33.6% | 35.1% |
+| **DL@2, best of this run** | **29.5% (-4.1)** | **33.5% (-1.6)** |
+| best fine-tuned checkpoint in the project (L@1, DoRA LP-FT) | 32.5% (-1.1) | **35.0% (-0.1)** |
+
+DoRA's LP-FT still holds the record at k=20, essentially a tie with A. DL is
+the best DINO has managed but does not take the overall record.
+
 ## What these ablations support, and what they do not
 
 | claim | supported? |
@@ -424,6 +513,9 @@ more and extended to `mean cos`.
 | scene diversity is the whole cause | **no -- 12.4 pp of DINO's gap survives it** |
 | DoRA's win over DINO was DINO being starved of data | **no -- DoRA still wins by 4.9 pp when DINO gets 2.35x the clips and 2.6x the steps** |
 | `mean cos` can replace the k-NN macro as a diagnostic | **no -- run 1 and Ap@10 share cos 0.52 and differ by 9 pp** |
+| the freeze and warm-head remedies transfer from DoRA to DINO | **yes -- +2.1 to +6.2 pp on the diverse data** |
+| fine-tuning can only ever subtract from A | **no longer established -- DL@2 beats DL@0, the first rising segment measured** |
+| effective rank measures usefulness | **no -- it falls 18% from DL@0 to DL@2 while accuracy rises** |
 | the learning rate was too high | **no -- only freezing was tested** |
 
 Four things differ between A and C at once -- data (ImageNet stills ->

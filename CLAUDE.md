@@ -1596,6 +1596,96 @@ twice more and extended to `mean cos`.
 | clip-identity shortcut | A' vs run 1 | **refuted** |
 | MammalNet-vs-camera-trap mismatch | not testable (section 5 forbids fine-tuning on camera-trap images) | **the residual** |
 
+### Every remedy at once, on DINO, 8 Dec 2026: the first RISING curve
+
+freeze9 + LP-FT + 1,407 clips. Stage 1 `--freeze_blocks 12
+--freeze_last_layer 0`, 2 epochs; stage 2 `--init_from` + `--freeze_blocks 9`,
+11 epochs = 15,477 steps; batch 8, peak lr 1.5625e-5, warmup 9.09%.
+
+| ckpt | steps | k=10 | k=20 | rank | cos | dim std/mean |
+|---|---|---|---|---|---|---|
+| **A** | -- | **33.6%** | **35.1%** | **28.9** | 0.344 | 0.26 |
+| DL@0 | 1,407 | 28.7% | 31.3% | **26.0 = 90% of A** | 0.395 | **0.24** |
+| **DL@2** | 4,221 | **29.5%** | **33.5%** | 21.2 | 0.405 | **0.24** |
+| DL@4 | 7,035 | 25.6% | 30.1% | 17.0 | 0.395 | 0.24 |
+| DL@6 | 9,849 | 24.0% | 27.1% | 14.5 | 0.407 | 0.24 |
+| DL@8 | 12,663 | 23.8% | 25.6% | 13.6 | 0.401 | 0.24 |
+| DL@10 | 15,477 | 23.3% | 26.5% | 13.5 | 0.399 | 0.24 |
+
+**DL@2 beats DL@0 -- +0.8 pp at k=10, +2.2 pp at k=20 -- and no run in this
+project had ever improved on its own first checkpoint.** All five before it
+peaked immediately and declined: run 1 -4.3, freeze9 -2.1, LP-FT -0.7,
+A' -8.7, A'-div -2.8.
+
+That matters out of proportion to its size, because everything measured until
+now was consistent with "fine-tuning can only subtract, and a fix can at best
+subtract less" -- which is *provable* for `--freeze_blocks` and for lowering
+the lr, whose limit is model A itself. **A rising segment is the first evidence
+that this fine-tuning can ADD**, and adding is the only route to a score above
+A. One run, no seed repeats, and +0.8 pp alone could be noise; what makes it
+worth acting on is that k=20 moves +2.2 pp the same way.
+
+**The peak was not measured.** `--saveckp_freq 2` skipped epochs 1 and 3, so
+the maximum lies somewhere in 1,407-7,035 steps and could be above 29.5%.
+Re-running with `--saveckp_freq 1` is the cheapest open measurement left.
+
+**The remedies transfer from DoRA to DINO**, worth +2.1 to +6.2 pp on the
+diverse data at matched steps (26.1 -> 28.7 at 1,407; 23.3 -> 29.5 at 4,221;
+19.7 -> 25.6; 19.2 -> 24.0; 21.0 -> 23.8; 21.2 -> 23.3).
+
+**They protect the representation even more than the accuracy.** Rank 26.0 at
+1,407 steps against A'-div's 7.4, and `dim std/mean` **0.24 in every DL
+checkpoint** -- the lowest in this project, below A's own 0.26. This is the
+healthiest fine-tuned representation produced here.
+
+**Fourth dissociation, and the cleanest.** From DL@0 to DL@2 effective rank
+falls 26.0 -> 21.2 (-18%) while k-NN rises at both k. Earlier dissociations
+were between runs; this is two checkpoints of one run. `mean cos` moves the
+wrong way too (0.395 -> 0.405 while accuracy improves). Neither scalar measures
+usefulness.
+
+**Still below A**: DL@2 is -4.1 pp at k=10 and -1.6 at k=20. DoRA's LP-FT keeps
+the project record (L@1: 32.5% at k=10, **35.0% at k=20** against A's 35.1%).
+
+### Measured 8 Dec 2026: the reference split is half infrared
+
+`--grayscale_prob` was added to `scripts/patch_dino.py` (seventh edit) after
+measuring what fraction of the camera-trap images are actually greyscale, by
+testing R==G==B at the 99th percentile of per-pixel channel spread over every
+downloaded image:
+
+| split | images | greyscale |
+|---|---|---|
+| query | 3,300 | **61.8%** |
+| validation | 1,628 | **66.4%** |
+| reference_candidate | 326 | **49.7%** |
+| MammalNet frames, as DINO augments them | -- | 20% (`RandomGrayscale(p=0.2)`) |
+
+**All 326 reference candidates carry `night_by_time = False`, yet 162 of them
+(49.7%) are infrared.** Per class: opossum **30/30**, skunk **26/26**,
+raccoon 27/30, coyote 21/30, fox 20/30, dog 12/30, cat 9/30, bobcat 8/30,
+rabbit 6/30, deer 3/30, squirrel 0/30.
+
+So section 3's rule -- "Main-result references must be daytime only, otherwise
+the day/night shift disappears" -- **does not hold in the test set as built**,
+and for opossum and skunk there is no colour reference at all, so those two
+classes have no day-to-night shift to study. Section 12 already recorded that
+person 4's `src/check_night.py` found the timestamp unreliable (some cameras
+store 12:38 AM as hour 12); this quantifies it at 49.7% for the reference pool
+specifically. **Use the IR detector, never the `night_by_time` column**, and
+state the reference-pool contamination as a limitation.
+
+It also sizes the colour mismatch the new flag addresses: fine-tuning sees
+greyscale 20% of the time against a test set that is 62% greyscale, and with
+references 50% greyscale and queries 62%, **half of all reference-to-query
+comparisons cross the colour/greyscale boundary** (0.5 x 0.618 + 0.5 x 0.382).
+`--grayscale_prob 0.6` matches the two distributions. Unlike `--freeze_blocks`
+and `--init_from`, which limit damage and so have A as their ceiling, this adds
+an invariance the task requires and has no such ceiling. Verified offline: the
+patched `DataAugmentationDINO` builds at p = 0.0, 0.2 and 1.0, returns 8 crops
+with globals at 224 and locals at 112, still defaults to upstream's 0.2, is
+idempotent, and reverts byte-for-byte.
+
 ### Told to the team, 7 Dec 2026
 
 - **All four released DoRA checkpoints are 404** (re-verified). Art proposed
