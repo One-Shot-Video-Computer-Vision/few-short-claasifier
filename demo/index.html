@@ -83,7 +83,8 @@ dialog::backdrop{background:#000b}
         <div class="lbl">ภาพตัวอย่าง</div>
         <div class="row" style="margin-top:6px">
           <button id="shuffle">สุ่มใหม่</button>
-          <button id="allcolour">เฉพาะภาพสี</button>
+          <button id="allcolour">ภาพสี</button>
+          <button id="allir">ภาพ IR</button>
         </div>
       </div>
     </div>
@@ -143,7 +144,7 @@ dialog::backdrop{background:#000b}
 <dialog id="pick"></dialog>
 
 <script>
-const MODELS = ["A"];
+const MODELS = ["A", "C", "A'"];
 const KS = [1, 2, 3, 5, 8];
 const GROUPS = [
   ["all",    "ทั้งหมด",        "ทั้ง 11 สปีชีส์"],
@@ -326,19 +327,31 @@ function shuffle(){
   render();
 }
 
-function allColour(){
+// Pick every species' reference images of one modality. The infrared case is
+// the condition the measurement singles out: across src/'s E3, C beats A by
+// +0.6 and +0.5 pp when the reference is infrared and loses by 0.7 and 0.9
+// when it is a daytime photo. So this button is not decoration -- it is the
+// experiment, in a form a visitor can run.
+function allOf(wantIR){
   const none=[];
   D.classes.forEach((c,ci)=>{
-    const col=[];
-    for(let k=0;k<D.n_ref && col.length<K;k++) if(!D.items[idxOf(c,k)].ir) col.push(k);
-    if(!col.length) none.push(D.thai[ci]); else sel[c]=col;
+    const got=[];
+    for(let k=0;k<D.n_ref && got.length<K;k++)
+      if(!!D.items[idxOf(c,k)].ir === wantIR) got.push(k);
+    if(!got.length) none.push(D.thai[ci]); else sel[c]=got;
   });
   render();
+  const kind = wantIR ? "ภาพ IR" : "ภาพสี";
   note(none.length
-    ? `⚠ <b style="color:var(--ink)">${none.join(" และ ")}</b> ไม่มีภาพสีให้เลือกเลย `
-      +`— ในชุดข้อมูลจริง สัตว์พวกนี้ถูกถ่ายตอนกลางคืนแทบทั้งหมด จึงเหลือแต่ภาพ IR`
-    : "");
+    ? `⚠ <b style="color:var(--ink)">${none.join(" และ ")}</b> ไม่มี${kind}ให้เลือกเลย `
+      +`— จึงยังใช้ภาพเดิมอยู่`
+    : (wantIR
+       ? `ภาพตัวอย่างเป็น IR ทั้งหมดแล้ว — <b style="color:var(--ink)">ช่องนี้คือช่องที่ C ได้เปรียบ A</b> `
+         +`(วัดได้ +0.6 pp) ลองสลับโมเดลดู`
+       : `ภาพตัวอย่างเป็นภาพสีทั้งหมดแล้ว — ช่องนี้ <b style="color:var(--ink)">A ดีกว่า C</b> (−0.7 pp)`));
 }
+const allColour = () => allOf(false);
+const allIR     = () => allOf(true);
 
 function note(h){ document.getElementById("refnote").innerHTML=h; }
 
@@ -378,6 +391,7 @@ fetch("data.json").then(r=>{
   });
   document.getElementById("shuffle").onclick=shuffle;
   document.getElementById("allcolour").onclick=allColour;
+  document.getElementById("allir").onclick=allIR;
   document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{
     filt=b.dataset.f;
     document.querySelectorAll("[data-f]").forEach(x=>x.className="");
