@@ -480,9 +480,10 @@ function upnote(h){ document.getElementById("upstat").innerHTML = h; }
 
 async function session(m){
   if (SESS[m]) return SESS[m];
-  if (!(D.onnx || []).includes(m))
+  const file = (D.onnx || {})[m];
+  if (!file)
     throw new Error(`โมเดล ${m} ยังไม่มีไฟล์สำหรับโหมดนี้ (มีเฉพาะ `
-                    + `${(D.onnx||[]).join(", ") || "ไม่มีเลย"})`);
+                    + `${Object.keys(D.onnx || {}).join(", ") || "ไม่มีเลย"})`);
   upnote(`กำลังโหลดโมเดล ${m} (~22 MB) ครั้งแรกครั้งเดียว ...`);
   // An ABSOLUTE url, not "ort/". ORT loads its .mjs with a dynamic
   // import(), and a bare "ort/..." is read as a module specifier, not a
@@ -493,7 +494,7 @@ async function session(m){
   // Served as .txt because this host serves no .onnx extension; the
   // bytes are identical and ORT is handed them as a Uint8Array, so the
   // content type never matters.
-  const buf = new Uint8Array(await (await fetch(`model_${m}.int8.onnx.txt`)).arrayBuffer());
+  const buf = new Uint8Array(await (await fetch(file)).arrayBuffer());
   SESS[m] = await ort.InferenceSession.create(buf,
                                               {executionProviders:["wasm"]});
   return SESS[m];

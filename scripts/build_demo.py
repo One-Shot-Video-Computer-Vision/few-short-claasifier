@@ -222,7 +222,10 @@ def main():
                 cols=COLS, tile=[TILE_W, TILE_H], n_ref=N_REF, n_qry=N_QRY,
                 dim=int(models[0][1].shape[1]),
                 model_names=[n for n, _ in models], feats=feats, items=items,
-                onnx=a.onnx or [])
+                onnx={n: "model_%s.int8.onnx.txt"
+                           % "".join(ch if ch.isalnum() or ch in "_-" else
+                                     {"'": "prime"}.get(ch, "_") for ch in n)
+                      for n in (a.onnx or [])})
     with open(os.path.join(a.out, "data.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"))
     kb = os.path.getsize(os.path.join(a.out, "data.json")) / 1024
@@ -720,9 +723,10 @@ function upnote(h){ document.getElementById("upstat").innerHTML = h; }
 
 async function session(m){
   if (SESS[m]) return SESS[m];
-  if (!(D.onnx || []).includes(m))
+  const file = (D.onnx || {})[m];
+  if (!file)
     throw new Error(`โมเดล ${m} ยังไม่มีไฟล์สำหรับโหมดนี้ (มีเฉพาะ `
-                    + `${(D.onnx||[]).join(", ") || "ไม่มีเลย"})`);
+                    + `${Object.keys(D.onnx || {}).join(", ") || "ไม่มีเลย"})`);
   upnote(`กำลังโหลดโมเดล ${m} (~22 MB) ครั้งแรกครั้งเดียว ...`);
   // An ABSOLUTE url, not "ort/". ORT loads its .mjs with a dynamic
   // import(), and a bare "ort/..." is read as a module specifier, not a
@@ -733,7 +737,7 @@ async function session(m){
   // Served as .txt because this host serves no .onnx extension; the
   // bytes are identical and ORT is handed them as a Uint8Array, so the
   // content type never matters.
-  const buf = new Uint8Array(await (await fetch(`model_${m}.int8.onnx.txt`)).arrayBuffer());
+  const buf = new Uint8Array(await (await fetch(file)).arrayBuffer());
   SESS[m] = await ort.InferenceSession.create(buf,
                                               {executionProviders:["wasm"]});
   return SESS[m];
