@@ -96,6 +96,95 @@ def flags(path, col):
             for r in csv.DictReader(open(path, encoding="utf-8")) if r.get(col)}
 
 
+def is_ir(path):
+    """scripts/tag_ir.py's rule: the 99th percentile of the per-pixel channel
+    spread, not the mean, because JPEG chroma noise and a coloured timestamp
+    banner put a few coloured pixels in an otherwise grey frame."""
+    with Image.open(path) as im:
+        im.draft("RGB", (128, 128))
+        a = np.asarray(im.convert("RGB").resize((96, 72), Image.BOX), np.int16)
+    sp = a.max(2) - a.min(2)
+    return int(np.percentile(sp, 99) <= 8)
+
+
+def build_ena(a, classes, model_names):
+    """Second reference pool: ENA24, a different camera-trap project.
+
+    Only the models that have a feature file for it can be offered, and the
+    page has to know which, or switching the pool would silently compare one
+    model's ENA24 features with another's Caltech ones.
+    """
+    have, feats_raw = [], {}
+    for name in model_names:
+        slug = "".join(ch if ch.isalnum() or ch in "_-" else
+                       {"'": "prime"}.get(ch, "_") for ch in name)
+        for cand in ("ena24_%s.npz" % name, "ena24_%s.npz" % slug,
+                     "ena24_%s.npz" % slug.replace("prime", "D")):
+            p = os.path.join(a.ena24, cand)
+            if os.path.exists(p):
+                feats_raw[name] = np.load(p, allow_pickle=True)
+                have.append(name)
+                break
+        else:
+            print("  !! ena24: no features for model %s -- it will be offered "
+                  "on this page's own dataset only" % name)
+    if not have:
+        sys.exit("--ena24 %s holds no ena24_<MODEL>.npz for any model" % a.ena24)
+
+    z = feats_raw[have[0]]
+    labels = [str(x) for x in z["labels"]]
+    paths = [str(x).replace("\\", os.sep) for x in z["paths"]]
+    # every model's file must describe the same images in the same order, or
+    # tile k means a different photo depending on which model is selected
+    for name in have[1:]:
+        other = [str(x) for x in feats_raw[name]["ids"]]
+        if other != [str(x) for x in z["ids"]]:
+            sys.exit("ena24: %s lists different images from %s" % (name, have[0]))
+
+    by = {}
+    for i, lab in enumerate(labels):
+        by.setdefault(lab, []).append(i)
+    missing = [c for c in classes if len(by.get(c, [])) == 0]
+    if missing:
+        sys.exit("ena24 has no images of %s, so the pool cannot answer with "
+                 "every class this page shows" % ", ".join(missing))
+
+    per = min(a.ena24_per_class, min(len(by[c]) for c in classes))
+    cols = per
+    os.makedirs(os.path.join(a.out, "sprites"), exist_ok=True)
+    order, items = [], []
+    for c in classes:
+        chosen = by[c][:per]
+        sheet = Image.new("RGB", (cols * TILE_W, TILE_H), (17, 19, 24))
+        for k, i in enumerate(chosen):
+            with Image.open(paths[i]) as im:
+                im.draft("RGB", (TILE_W * 2, TILE_H * 2))
+                im = im.convert("RGB")
+                sc = max(TILE_W / im.width, TILE_H / im.height)
+                im = im.resize((max(1, round(im.width * sc)),
+                                max(1, round(im.height * sc))), Image.LANCZOS)
+                l = (im.width - TILE_W) // 2
+                t = (im.height - TILE_H) // 2
+                im = im.crop((l, t, l + TILE_W, t + TILE_H))
+            sheet.paste(im, (k * TILE_W, 0))
+            items.append(dict(cls=c, tile=k, ir=is_ir(paths[i])))
+            order.append(i)
+        p = os.path.join(a.out, "sprites", "ena_%s.jpg" % c)
+        sheet.save(p, "JPEG", quality=QUALITY, optimize=True, progressive=True)
+
+    out = {}
+    for name in have:
+        f = feats_raw[name]["feats"].astype(np.float32)
+        f /= np.clip(np.linalg.norm(f, axis=1, keepdims=True), 1e-8, None)
+        q = np.clip(np.round(f[order] * 127), -127, 127).astype(np.int8)
+        out[name] = base64.b64encode(q.tobytes()).decode("ascii")
+
+    nir = sum(x["ir"] for x in items)
+    print("  ena24: %d references, %d per class, %d infrared (%.0f%%), models %s"
+          % (len(items), per, nir, 100 * nir / len(items), ", ".join(have)))
+    return dict(cols=cols, n_ref=per, items=items, feats=out, models=have)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True,
@@ -124,6 +213,11 @@ def main():
                          "the model as a Uint8Array, so the bytes are the same "
                          "ones and the features are identical.")
     ap.add_argument("--onnx-chunk-mb", type=float, default=7.0)
+    ap.add_argument("--ena24", default=None,
+                    help="directory of ENA24 feature files, ena24_<MODEL>.npz, "
+                         "to offer as a second reference pool from a different "
+                         "project. Omit and the page has one dataset.")
+    ap.add_argument("--ena24-per-class", type=int, default=30)
     a = ap.parse_args()
 
     global N_REF, N_QRY
@@ -247,12 +341,23 @@ def main():
         print("  onnx %s: %.1f MB -> %d parts of <=%.1f MB"
               % (name, len(blob) / 1e6, len(parts), a.onnx_chunk_mb))
 
+    # ---- a second reference pool, from a different project --------------
+    # Every reference on this page so far comes from the same Caltech
+    # deployment as the queries, which is the friendliest case a one-shot
+    # system gets: the same cameras, the same habitat, the same firmware.
+    # ENA24 is a different project in a different place, so switching the pool
+    # over asks the question a deployment actually faces -- you have a photo of
+    # the animal, but not from this site.
+    ena = None
+    if a.ena24:
+        ena = build_ena(a, classes, [n for n, _ in models])
+
     data = dict(classes=classes, thai=[THAI.get(c, c) for c in classes],
                 group=[GROUP.get(c, "unseen") for c in classes],
                 cols=COLS, tile=[TILE_W, TILE_H], n_ref=N_REF, n_qry=N_QRY,
                 dim=int(models[0][1].shape[1]),
                 model_names=[n for n, _ in models], feats=feats, items=items,
-                onnx=onnx_map)
+                onnx=onnx_map, ena=ena)
     with open(os.path.join(a.out, "data.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"))
     kb = os.path.getsize(os.path.join(a.out, "data.json")) / 1024
@@ -639,6 +744,10 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
       <div class="seg" id="models"></div>
       <div class="note" id="mdesc" style="margin-top:2px"></div></div>
     <div class="tool"><span class="lbl">Example photos shown per animal</span><div class="seg" id="ks"></div></div>
+    <div class="tool" id="dstool" style="flex:1 1 100%;display:none">
+      <span class="lbl">Where the example photos come from</span>
+      <div class="seg" id="dsmode"></div>
+      <div class="note" id="dsnote" style="margin-top:2px"></div></div>
     <div class="tool" style="flex:1 1 100%"><span class="lbl">Which example it compares against</span>
       <div class="seg" id="refmode"></div>
       <div class="note" id="refmodenote" style="margin-top:2px"></div></div>
@@ -762,6 +871,45 @@ let D=null, F={}, sel={}, model=MODELS[0], filt="all", K=1, openCls=null, grp="a
 let refmode="any";
 let selBy={rgb:{}, ir:{}}, shortOf=[];
 
+// Which project the EXAMPLE photos come from.  The queries never change: they
+// are always this site's camera traps, because the question a deployment faces
+// is "I have a photo of the animal, but not from here".
+//   cct -- the same Caltech deployment as the queries: same cameras, same
+//          habitat, same firmware.  The friendliest case a one-shot system gets.
+//   ena -- ENA24, a different project in a different place.
+let dsmode="cct";
+let FE={}, enaByClass={};
+
+// Measured on this page's own features, 200 paired draws, all 11 classes in
+// both pools so species is controlled by construction:
+//
+//   references from     K    A      C     C-A   paired sd  C wins
+//   this project        1   20.8   21.1  +0.29    1.20      55%
+//   this project       10   35.5   35.5  +0.02    0.93      50%
+//   a different one     1   17.5   18.6  +1.18    1.32      78%
+//   a different one    10   27.1   29.3  +2.15    1.08      97%
+//   a different one    30   28.5   32.4  +3.82    0.00     100%
+//
+// At 10 examples from another project the difference is 2.0x its own paired
+// standard deviation and wins 97% of draws, which is the bar this project set
+// for quoting a slice at all -- and the only place anything has cleared it.
+// So this control is the project's result, not a feature.
+const DS_NOTE = {
+  cct: `The examples come from the <b style="color:var(--ink)">same Caltech `
+     + `deployment as the test photos</b> — same cameras, same habitat, same `
+     + `firmware. The friendliest case a one-shot system gets, and here `
+     + `<b style="color:var(--ink)">C and A are level</b> (+0.3 points at one `
+     + `example, +0.0 at ten).`,
+  ena: `The examples now come from <b style="color:var(--ink)">ENA24, a `
+     + `different project in a different place</b> — which is what a real `
+     + `deployment faces: you have a photo of the animal, but not from this `
+     + `site. Both models drop, and <b style="color:var(--acc)">the gap `
+     + `between them opens</b>: at ten examples A loses 8.4 points and C only `
+     + `6.3, so C − A goes from +0.0 to <b style="color:var(--acc)">+2.2 `
+     + `points, winning 97% of 200 paired draws</b>. This is the one condition `
+     + `where our model's advantage is larger than the noise.`
+};
+
 // Switching to match mode makes the headline jump, and the jump is NOT the
 // effect of matching.  Both modes show ONE choice of examples, and this page's
 // K=1 choice happens to be a lucky one for match and an unlucky one for any.
@@ -803,7 +951,39 @@ function tileStyle(cls,k){
 }
 
 function idxOf(cls,k){ return D.byClass[cls][k]; }
+function enaOf(cls,k){ return enaByClass[cls][k]; }
 
+// Everything that reads a reference photo goes through these four, so a second
+// pool costs one branch each instead of a copy of every renderer.
+function hasEna(){ return !!(D.ena && D.ena.items); }
+function refN(){ return dsmode==="ena" ? D.ena.n_ref : D.n_ref; }
+function refVec(cls,k){
+  return dsmode==="ena" ? evec(enaOf(cls,k)) : vec(idxOf(cls,k));
+}
+function refIr(cls,k){
+  return dsmode==="ena" ? D.ena.items[enaOf(cls,k)].ir : D.items[idxOf(cls,k)].ir;
+}
+function refStyle(cls,k){
+  if(dsmode!=="ena") return tileStyle(cls,k);
+  const c=D.ena.cols;
+  return `background-image:url(sprites/ena_${cls}.jpg);background-size:${c*100}% 100%;`
+        +`background-position:${c>1?(k%c)/(c-1)*100:0}% 0%;`;
+}
+// Which models have features for the pool in use.  Without this, switching the
+// pool would compare one model's ENA24 features against another's Caltech ones
+// and the page would show a number that means nothing.
+function modelsHere(){
+  return dsmode==="ena" ? MODELS.filter(m=>D.ena.models.includes(m)) : MODELS;
+}
+
+function evec(i){
+  const d=D.dim, a=FE[model], v=new Float32Array(d);
+  let n=0;
+  for(let j=0;j<d;j++){const x=a[i*d+j]/127;v[j]=x;n+=x*x;}
+  n=Math.sqrt(n)||1;
+  for(let j=0;j<d;j++)v[j]/=n;
+  return v;
+}
 function vec(i){
   const d=D.dim, a=F[model], v=new Float32Array(d);
   let n=0;
@@ -818,7 +998,7 @@ function vec(i){
 // prototype the report measures, not a different recipe.
 function protoFrom(cls, ks){
   const d=D.dim, m=new Float32Array(d);
-  for(const k of ks){ const v=vec(idxOf(cls,k)); for(let j=0;j<d;j++) m[j]+=v[j]; }
+  for(const k of ks){ const v=refVec(cls,k); for(let j=0;j<d;j++) m[j]+=v[j]; }
   let n=0;
   for(let j=0;j<d;j++){ m[j]/=ks.length; n+=m[j]*m[j]; }
   n=Math.sqrt(n)||1;
@@ -830,8 +1010,8 @@ function proto(cls){ return protoFrom(cls, sel[cls]); }
 // The tiles of one class that are of one kind, up to k of them.
 function tilesOf(cls, wantIR, k){
   const got=[];
-  for(let t=0;t<D.n_ref && got.length<k;t++)
-    if(!!D.items[idxOf(cls,t)].ir === wantIR) got.push(t);
+  for(let t=0;t<refN() && got.length<k;t++)
+    if(!!refIr(cls,t) === wantIR) got.push(t);
   return got;
 }
 
@@ -909,6 +1089,22 @@ function render(){
   document.querySelectorAll("[data-r]").forEach(b=>{
     b.className = (b.dataset.r===refmode) ? "on" : "";
   });
+  document.querySelectorAll("[data-d]").forEach(b=>{
+    b.className = (b.dataset.d===dsmode) ? "on" : "";
+  });
+  // ENA24 offers 30 photos per animal, not 50, and has no features for every
+  // model: both limits are shown as a dead button rather than a surprise.
+  document.querySelectorAll("[data-k]").forEach(b=>{
+    b.disabled = +b.dataset.k > refN();
+    if(b.disabled) b.title = `This pool has ${refN()} photos per animal`;
+  });
+  const here=modelsHere();
+  document.querySelectorAll("[data-m]").forEach(b=>{
+    b.className = (b.dataset.m===model) ? "on" : "";
+    b.disabled = !here.includes(b.dataset.m);
+    if(b.disabled) b.title = `No features for ${b.dataset.m} on this dataset`;
+  });
+  if(hasEna()) document.getElementById("dsnote").innerHTML = DS_NOTE[dsmode];
   // Forcing every reference to one kind is a different question from matching
   // each query to its own kind, and in match mode it would do nothing, so say
   // so rather than leave two buttons that look live and are not.
@@ -1032,17 +1228,17 @@ function render(){
       // always the daytime one, so marking the right half is enough, and the
       // counts go in the caption where they cannot overlap anything.
       el.innerHTML=`<div style="position:relative"><span class="pair">`
-        +`<span class="tile" style="${tileStyle(c,kr[0])}"></span>`
-        +`<span class="tile" style="${tileStyle(c,ki[0])}"></span></span>`
+        +`<span class="tile" style="${refStyle(c,kr[0])}"></span>`
+        +`<span class="tile" style="${refStyle(c,ki[0])}"></span></span>`
         +`<span class="badge" style="left:auto;right:5px;color:var(--acc)">IR</span>`
         +`</div><div class="nm"><b>${D.thai[ci]}</b>day ×${kr.length} · `
         +`IR ×${ki.length} — whichever matches</div>`;
       el.onclick=()=>openPicker(c);
       refs.appendChild(el); return;
     }
-    const ks=sel[c], it=D.items[idxOf(c,ks[0])];
-    el.innerHTML=`<div style="position:relative"><span class="tile" style="${tileStyle(c,ks[0])}"></span>`
-      +(it.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
+    const ks=sel[c];
+    el.innerHTML=`<div style="position:relative"><span class="tile" style="${refStyle(c,ks[0])}"></span>`
+      +(refIr(c,ks[0])?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
       +(ks.length>1?`<span class="badge" style="left:auto;right:5px">×${ks.length}</span>`:"")
       +`</div><div class="nm"><b>${D.thai[ci]}</b></div>`;
     el.onclick=()=>openPicker(c);
@@ -1089,17 +1285,17 @@ function openPicker(cls){
   // night shot edits the night set.  Without this the picker edited sel[],
   // which match mode never reads, so it looked live and did nothing.
   const setFor=k => refmode==="match"
-    ? selBy[D.items[idxOf(cls,k)].ir ? "ir" : "rgb"][cls]
+    ? selBy[refIr(cls,k) ? "ir" : "rgb"][cls]
     : sel[cls];
   const writeFor=(k,v) => {
-    if(refmode==="match") selBy[D.items[idxOf(cls,k)].ir ? "ir" : "rgb"][cls]=v;
+    if(refmode==="match") selBy[refIr(cls,k) ? "ir" : "rgb"][cls]=v;
     else sel[cls]=v;
   };
   let tiles="";
-  for(let k=0;k<D.n_ref;k++){
-    const on=setFor(k).includes(k), ir=D.items[idxOf(cls,k)].ir;
+  for(let k=0;k<refN();k++){
+    const on=setFor(k).includes(k), ir=refIr(cls,k);
     tiles+=`<div class="q ${on?"ok":""}" data-t="${k}" style="cursor:pointer">`
-      +`<span class="tile" style="${tileStyle(cls,k)}"></span>`
+      +`<span class="tile" style="${refStyle(cls,k)}"></span>`
       +(ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
       +(on?`<div class="cap">✓ using this</div>`:"")+`</div>`;
   }
@@ -1124,7 +1320,7 @@ function openPicker(cls){
 function setK(k){
   K=k;
   D.classes.forEach(c=>{
-    sel[c]=Array.from({length:Math.min(k,D.n_ref)},(_,i)=>i);
+    sel[c]=Array.from({length:Math.min(k,refN())},(_,i)=>i);
   });
   fillByMod();
   note("");
@@ -1133,16 +1329,16 @@ function setK(k){
 
 function shuffle(){
   D.classes.forEach(c=>{
-    const idx=[...Array(D.n_ref).keys()];
+    const idx=[...Array(refN()).keys()];
     for(let i=idx.length-1;i>0;i--){
       const j=Math.floor(Math.random()*(i+1));
       [idx[i],idx[j]]=[idx[j],idx[i]];
     }
-    sel[c]=idx.slice(0,Math.min(K,D.n_ref)).sort((a,b)=>a-b);
+    sel[c]=idx.slice(0,Math.min(K,refN())).sort((a,b)=>a-b);
     // and a fresh draw within each kind, so "Pick different ones" means the
     // same thing in match mode as it does in any mode
     ["rgb","ir"].forEach(m=>{
-      const of=idx.filter(t=>(!!D.items[idxOf(c,t)].ir) === (m==="ir"));
+      const of=idx.filter(t=>(!!refIr(c,t)) === (m==="ir"));
       selBy[m][c] = of.length ? of.slice(0,Math.min(K,of.length)).sort((a,b)=>a-b)
                               : sel[c].slice(0,1);
     });
@@ -1166,8 +1362,8 @@ function allOf(wantIR){
   const none=[];
   D.classes.forEach((c,ci)=>{
     const got=[];
-    for(let k=0;k<D.n_ref && got.length<K;k++)
-      if(!!D.items[idxOf(c,k)].ir === wantIR) got.push(k);
+    for(let k=0;k<refN() && got.length<K;k++)
+      if(!!refIr(c,k) === wantIR) got.push(k);
     if(!got.length) none.push(D.thai[ci]); else sel[c]=got;
   });
   render();
@@ -1443,6 +1639,17 @@ fetch("data.json").then(r=>{
     for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i)<<24>>24;
     F[m]=a;
   }
+  if(D.ena && D.ena.items){
+    enaByClass={};
+    D.ena.items.forEach((it,i)=>{
+      (enaByClass[it.cls]=enaByClass[it.cls]||[])[it.tile]=i;
+    });
+    for(const m of D.ena.models){
+      const bin=atob(D.ena.feats[m]), a=new Int8Array(bin.length);
+      for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i)<<24>>24;
+      FE[m]=a;
+    }
+  }
   const MODEL_DESC = {
     "A":  ["straight off the shelf",
            "Meta's DINO, trained on ordinary internet photos. It has never seen a wild "
@@ -1464,9 +1671,9 @@ fetch("data.json").then(r=>{
     const b=document.createElement("button");
     const d = MODEL_DESC[m];
     b.textContent = d ? `${m} · ${d[0]}` : m;
+    b.dataset.m = m;
     b.className=m===model?"on":"";
-    b.onclick=()=>{model=m;[...mb.children].forEach(x=>x.className="");
-      b.className="on";modelNote();render();};
+    b.onclick=()=>{model=m;modelNote();render();};
     mb.appendChild(b);
   });
   modelNote();
@@ -1495,6 +1702,21 @@ fetch("data.json").then(r=>{
     b.onclick=()=>setK(k);
     kb.appendChild(b);
   });
+  if(hasEna()){
+    document.getElementById("dstool").style.display="";
+    const db=document.getElementById("dsmode");
+    [["cct","This project"],["ena","A different project"]].forEach(([v,label])=>{
+      const b=document.createElement("button");
+      b.textContent=label; b.dataset.d=v;
+      b.onclick=()=>{
+        dsmode=v;
+        // a model with no features for this pool cannot answer here
+        if(!modelsHere().includes(model)){ model=modelsHere()[0]; modelNote(); }
+        setK(Math.min(K, refN()));          // setK refills both reference sets
+      };
+      db.appendChild(b);
+    });
+  }
   const rm=document.getElementById("refmode");
   [["any","Any photo"],["match","Match the photo"]].forEach(([v,label])=>{
     const b=document.createElement("button");
