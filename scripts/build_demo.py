@@ -493,15 +493,21 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
 /* confusion matrix.  Rows are the true animal, so a row sums to the number of
    photos of it; the diagonal is what went right. */
 .cmwrap{margin:0 0 18px}
-.cm{display:grid;gap:2px;margin-top:8px;overflow-x:auto}
-.cm .hd{font-size:.62rem;color:var(--dim);writing-mode:vertical-rl;
-  transform:rotate(180deg);height:62px;display:flex;align-items:flex-end;
+/* --cmc is the cell's side.  The cells were minmax(20px,1fr) and square, so on
+   a wide screen each one grew to a twelfth of the container and the matrix
+   became a block several hundred pixels tall -- far more room than a grid of
+   two-digit counts needs.  A fixed side keeps it compact, and keeps it the
+   same size on a phone, where 1fr had made it the widest thing on the page. */
+.cm{display:grid;gap:2px;margin-top:8px;overflow-x:auto;
+  width:max-content;max-width:100%;--cmc:24px}
+.cm .hd{font-size:.56rem;color:var(--dim);writing-mode:vertical-rl;
+  transform:rotate(180deg);height:46px;display:flex;align-items:flex-end;
   justify-content:center;padding-bottom:2px}
-.cm .rl{font-size:.68rem;color:var(--ink2);white-space:nowrap;display:flex;
-  align-items:center;justify-content:flex-end;padding-right:7px}
-.cm .c{aspect-ratio:1;border-radius:3px;display:flex;align-items:center;
-  justify-content:center;font-size:.58rem;color:var(--ink);
-  font-family:"IBM Plex Mono",monospace;min-width:20px}
+.cm .rl{font-size:.62rem;color:var(--ink2);white-space:nowrap;display:flex;
+  align-items:center;justify-content:flex-end;padding-right:6px}
+.cm .c{width:var(--cmc);height:var(--cmc);border-radius:3px;display:flex;
+  align-items:center;justify-content:center;font-size:.55rem;color:var(--ink);
+  font-family:"IBM Plex Mono",monospace}
 .cm .c.d{outline:1px solid var(--acc);outline-offset:-1px}
 
 
@@ -814,7 +820,7 @@ function render(){
   for(const c of rows) M[c]=Object.fromEntries(colsC.map(x=>[x,0]));
   for(const r of res) if(M[r.cls] && r.pred in M[r.cls]) M[r.cls][r.pred]++;
   const cm=document.getElementById("cm");
-  cm.style.gridTemplateColumns=`auto repeat(${colsC.length},minmax(20px,1fr))`;
+  cm.style.gridTemplateColumns=`auto repeat(${colsC.length},var(--cmc))`;
   cm.innerHTML="";
   const cell=(h,cl)=>{const e=document.createElement("div");e.className=cl;e.innerHTML=h;return e;};
   cm.appendChild(cell("","rl"));
