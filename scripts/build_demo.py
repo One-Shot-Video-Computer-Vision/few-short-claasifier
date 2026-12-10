@@ -484,6 +484,10 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
   gap:6px;align-items:baseline}
 .pc .n b{color:var(--ink);font-weight:600;font-size:.78rem}
 .pc .v{font-family:"IBM Plex Mono",monospace;font-size:.86rem;color:var(--ink)}
+/* The raw count used to live only in the title attribute, which is no use on a
+   phone and no use at all on a projector. */
+.pc .sub{font-size:.62rem;color:var(--dim);margin-top:2px;
+  font-family:"IBM Plex Mono",monospace}
 .pc .bar{height:4px;border-radius:3px;background:var(--line);margin-top:6px;
   overflow:hidden}
 .pc .bar i{display:block;height:100%;background:var(--acc);border-radius:3px;
@@ -522,9 +526,11 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
   .side{display:flex;gap:20px;align-items:flex-start}
   .side>.pcwrap{flex:1 1 0;min-width:0}
   .side>.cmwrap{flex:0 0 auto}
-  .side .pc{grid-template-columns:1fr;gap:4px;margin:0}
-  .side .pc>div{padding:4px 9px 6px}
-  .side .pc .bar{margin-top:4px}
+  /* Two columns, six rows.  One column matched the matrix height exactly but
+     made a tall thin list; two columns read faster, and showing the count on
+     its own line puts the height back, so the row still comes out level. */
+  .side .pc{grid-template-columns:1fr 1fr;gap:6px;margin:0}
+  .side .pc>div{padding:6px 9px 8px}
 }
 
 
@@ -830,6 +836,7 @@ function render(){
     const el=document.createElement("div");
     el.title=`${D.thai[ci]}: ${p[0]} of ${p[1]} right`;
     el.innerHTML=`<div class="n"><b>${D.thai[ci]}</b><span class="v">${a.toFixed(0)}%</span></div>`
+      +`<div class="sub">${p[0]} of ${p[1]} right</div>`
       +`<div class="bar${a<chance?" lo":""}"><i style="width:${Math.round(100*a/top)}%"></i></div>`;
     pcEl.appendChild(el);
   });
