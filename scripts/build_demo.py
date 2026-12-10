@@ -510,6 +510,23 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
   font-family:"IBM Plex Mono",monospace}
 .cm .c.d{outline:1px solid var(--acc);outline-offset:-1px}
 
+/* The matrix is a fixed ~380px block now, so the width beside it was going
+   spare while the per-animal gauge sat above in two ragged rows of cards.
+   Side by side the two read as one answer at two levels of detail: how often
+   each animal is right, and what it was mistaken for.  Beside the matrix the
+   gauge becomes one card per row, which also makes the two columns come out
+   about the same height; below 880px it goes back to the card grid above. */
+.side{margin:0 0 18px}
+.side>.pcwrap,.side>.cmwrap{margin:0}
+@media (min-width:880px){
+  .side{display:flex;gap:20px;align-items:flex-start}
+  .side>.pcwrap{flex:1 1 0;min-width:0}
+  .side>.cmwrap{flex:0 0 auto}
+  .side .pc{grid-template-columns:1fr;gap:4px;margin:0}
+  .side .pc>div{padding:4px 9px 6px}
+  .side .pc .bar{margin-top:4px}
+}
+
 
 @media (max-width:760px){
   .stats{grid-template-columns:1fr 1fr}
@@ -558,12 +575,16 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
     </div>
   </div>
 
-  <div class="pc" id="pc"></div>
-
-  <div class="cmwrap">
-    <span class="lbl">What it confuses — row is the animal, column is the answer</span>
-    <div class="cm" id="cm"></div>
-    <div class="note" id="cmtop"></div>
+  <div class="side">
+    <div class="pcwrap">
+      <span class="lbl">How often each animal is right</span>
+      <div class="pc" id="pc"></div>
+    </div>
+    <div class="cmwrap">
+      <span class="lbl">What it confuses — row is the animal, column is the answer</span>
+      <div class="cm" id="cm"></div>
+      <div class="note" id="cmtop"></div>
+    </div>
   </div>
 
   <div class="tools">
