@@ -79,8 +79,12 @@ h1{font-size:var(--fs-display);margin:26px 0 6px;font-weight:600;
 #accsub{margin-top:5px;font-size:.8rem;color:var(--ink2)}
 
 /* ---- toolbar ---- */
+/* align-items:flex-start, not the default stretch: the tools carry notes of
+   very different lengths, and stretching made every tool on a line as tall as
+   the tallest one, so the short ones sat in a column of empty space. */
 .tools{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
-  padding:12px 14px;margin-bottom:22px;display:flex;gap:10px 22px;flex-wrap:wrap}
+  padding:12px 14px;margin-bottom:22px;display:flex;gap:14px 22px;flex-wrap:wrap;
+  align-items:flex-start}
 .tool{display:flex;flex-direction:column;gap:6px;min-width:0}
 .seg{display:flex;background:var(--panel2);border:1px solid var(--line);
   border-radius:999px;padding:3px;gap:2px}
@@ -209,9 +213,18 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
 .cm .c.d{outline:1px solid var(--acc);outline-offset:-1px}
 
 /* In match mode a class has two references, one of each kind, so its card
-   shows both: the page picks whichever matches the photo it is looking at. */
+   shows both: the page picks whichever matches the photo it is looking at.
+   Each half keeps 4:3, or the sprite would be squashed -- background-size is
+   an integer multiple of the tile box on BOTH axes, so the element's aspect
+   ratio is not free.  A half-width 4:3 tile is half as tall, which made the
+   card look squat, so in match mode the card spans two grid columns instead
+   and each photo comes out the size it is in any mode.  Below 520px there is
+   only one column to span, so there it stays single and simply smaller. */
 .pair{display:flex;gap:2px}
-.pair>span{flex:1 1 0;min-width:0}
+.pair>.tile{flex:1 1 0;min-width:0;width:auto}
+@media (min-width:520px){
+  #refs.match>.sp{grid-column:span 2}
+}
 
 /* The matrix is a fixed ~380px block now, so the width beside it was going
    spare while the per-animal gauge sat above in two ragged rows of cards.
@@ -224,7 +237,10 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
 @media (min-width:880px){
   .side{display:flex;gap:20px;align-items:flex-start}
   .side>.pcwrap{flex:1 1 0;min-width:0}
-  .side>.cmwrap{flex:0 0 auto}
+  /* 0 1 auto, not 0 0 auto: every class the visitor teaches adds a column, so
+     the matrix can grow past the room beside the gauge.  It may shrink, and
+     .cm already scrolls sideways inside it. */
+  .side>.cmwrap{flex:0 1 auto;min-width:0}
   /* Two columns, six rows.  One column matched the matrix height exactly but
      made a tall thin list; two columns read faster, and showing the count on
      its own line puts the height back, so the row still comes out level. */
@@ -300,7 +316,7 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
       <div class="seg" id="models"></div>
       <div class="note" id="mdesc" style="margin-top:2px"></div></div>
     <div class="tool"><span class="lbl">Example photos shown per animal</span><div class="seg" id="ks"></div></div>
-    <div class="tool" style="flex:1 1 300px"><span class="lbl">Which example it compares against</span>
+    <div class="tool" style="flex:1 1 100%"><span class="lbl">Which example it compares against</span>
       <div class="seg" id="refmode"></div>
       <div class="note" id="refmodenote" style="margin-top:2px"></div></div>
     <div class="tool"><span class="lbl">Which animals it may answer with</span><div class="seg" id="grp"></div></div>
@@ -672,6 +688,7 @@ function render(){
     : "";
 
   const refs=document.getElementById("refs");
+  refs.classList.toggle("match", refmode==="match");
   refs.innerHTML="";
   cs.forEach(c=>{
     const ci=D.classes.indexOf(c);
@@ -691,12 +708,16 @@ function render(){
     }
     if(refmode==="match"){
       const kr=selBy.rgb[c], ki=selBy.ir[c];
+      // ONE badge, not two: "day xN" on the left and "IR xN" on the right
+      // collided on a 122px card as soon as N reached two digits.  Left is
+      // always the daytime one, so marking the right half is enough, and the
+      // counts go in the caption where they cannot overlap anything.
       el.innerHTML=`<div style="position:relative"><span class="pair">`
         +`<span class="tile" style="${tileStyle(c,kr[0])}"></span>`
         +`<span class="tile" style="${tileStyle(c,ki[0])}"></span></span>`
-        +`<span class="badge">day ×${kr.length}</span>`
-        +`<span class="badge" style="left:auto;right:5px;color:var(--acc)">IR ×${ki.length}</span>`
-        +`</div><div class="nm"><b>${D.thai[ci]}</b>whichever matches the photo</div>`;
+        +`<span class="badge" style="left:auto;right:5px;color:var(--acc)">IR</span>`
+        +`</div><div class="nm"><b>${D.thai[ci]}</b>day ×${kr.length} · `
+        +`IR ×${ki.length} — whichever matches</div>`;
       el.onclick=()=>openPicker(c);
       refs.appendChild(el); return;
     }
@@ -745,9 +766,19 @@ function openPicker(cls){
   openCls=cls;
   const d=document.getElementById("pick");
   const ci=D.classes.indexOf(cls);
+  // In match mode the set a photo belongs to is decided by the photo: tapping a
+  // night shot edits the night set.  Without this the picker edited sel[],
+  // which match mode never reads, so it looked live and did nothing.
+  const setFor=k => refmode==="match"
+    ? selBy[D.items[idxOf(cls,k)].ir ? "ir" : "rgb"][cls]
+    : sel[cls];
+  const writeFor=(k,v) => {
+    if(refmode==="match") selBy[D.items[idxOf(cls,k)].ir ? "ir" : "rgb"][cls]=v;
+    else sel[cls]=v;
+  };
   let tiles="";
   for(let k=0;k<D.n_ref;k++){
-    const on=sel[cls].includes(k), ir=D.items[idxOf(cls,k)].ir;
+    const on=setFor(k).includes(k), ir=D.items[idxOf(cls,k)].ir;
     tiles+=`<div class="q ${on?"ok":""}" data-t="${k}" style="cursor:pointer">`
       +`<span class="tile" style="${tileStyle(cls,k)}"></span>`
       +(ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
@@ -755,14 +786,16 @@ function openPicker(cls){
   }
   d.innerHTML=`<h3 style="margin:0 0 4px">${D.thai[ci]}</h3>`
     +`<p class="note" style="margin:0 0 12px">Tap a photo to use it or drop it · at least one must stay `
-    +`<b style="color:var(--ink)">using ${sel[cls].length} right now</b></p>`
+    +`<b style="color:var(--ink)">using ${refmode==="match"
+        ? `${selBy.rgb[cls].length} daytime and ${selBy.ir[cls].length} night`
+        : sel[cls].length} right now</b></p>`
     +`<div class="qgrid">${tiles}</div>`
     +`<div class="row" style="justify-content:flex-end;margin-top:14px">`
     +`<button data-close>Close</button></div>`;
   d.querySelectorAll("[data-t]").forEach(el=>el.onclick=()=>{
-    const k=+el.dataset.t, cur=sel[cls];
-    if(cur.includes(k)){ if(cur.length>1) sel[cls]=cur.filter(x=>x!==k); }
-    else sel[cls]=[...cur,k].sort((a,b)=>a-b);
+    const k=+el.dataset.t, cur=setFor(k);
+    if(cur.includes(k)){ if(cur.length>1) writeFor(k, cur.filter(x=>x!==k)); }
+    else writeFor(k, [...cur,k].sort((a,b)=>a-b));
     render(); openPicker(cls);
   });
   d.querySelector("[data-close]").onclick=()=>d.close();
