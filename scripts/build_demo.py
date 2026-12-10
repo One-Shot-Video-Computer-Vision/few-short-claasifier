@@ -392,6 +392,15 @@ h1{font-size:var(--fs-display);margin:26px 0 6px;font-weight:600;
   padding:12px 14px;margin-bottom:22px;display:flex;gap:14px 22px;flex-wrap:wrap;
   align-items:flex-start}
 .tool{display:flex;flex-direction:column;gap:6px;min-width:0}
+/* Close belongs in a dialog's header, not after its content.  All four panels
+   grow as they are used -- saved animals, the result table, fifty picker
+   thumbnails -- so a button at the end keeps moving, and on a phone it ends up
+   below the fold with no way out in sight. */
+.dhead{display:flex;align-items:flex-start;justify-content:space-between;
+  gap:12px;margin:0 0 4px}
+.dhead h3{margin:0}
+.dhead>button{flex:0 0 auto}
+
 .seg{display:flex;background:var(--panel2);border:1px solid var(--line);
   border-radius:999px;padding:3px;gap:2px}
 .seg button{border:0;background:transparent;border-radius:999px;
@@ -680,7 +689,8 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
 <dialog id="dlg"></dialog>
 <dialog id="pick"></dialog>
 <dialog id="mine">
-  <h3 style="margin:0 0 4px">Teach it a new animal</h3>
+  <div class="dhead"><h3>Teach it a new animal</h3>
+    <button id="mclose">Close</button></div>
   <p class="note" style="margin:0 0 12px">
     Give it a name, choose one or more photos, and the model can answer with it
     immediately — <b style="color:var(--ink)">without being trained</b>. That is the whole
@@ -703,12 +713,10 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
     every extra choice costs. <b style="color:var(--ink)">Remove</b> it to put the score
     back.
   </p>
-  <div class="row" style="justify-content:flex-end;margin-top:14px">
-    <button id="mclose">Close</button>
-  </div>
 </dialog>
 <dialog id="up">
-  <h3 style="margin:0 0 4px">Upload a photo of your own</h3>
+  <div class="dhead"><h3>Upload a photo of your own</h3>
+    <button id="upclose">Close</button></div>
   <p class="note" style="margin:0 0 12px">
     Choose a photo of an animal and the model compares it against the example photos you
     picked above. It all runs inside your browser;
@@ -722,9 +730,6 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
   </div>
   <div id="upstat" class="note"></div>
   <div id="upres" style="margin-top:12px"></div>
-  <div class="row" style="justify-content:flex-end;margin-top:14px">
-    <button id="upclose">Close</button>
-  </div>
 </dialog>
 <script src="ort/ort.wasm.min.js"></script>
 
@@ -1090,14 +1095,14 @@ function openPicker(cls){
       +(ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
       +(on?`<div class="cap">✓ using this</div>`:"")+`</div>`;
   }
-  d.innerHTML=`<h3 style="margin:0 0 4px">${D.thai[ci]}</h3>`
+  d.innerHTML=`<div class="dhead"><h3>${D.thai[ci]}</h3>`
+    +`<button data-close>Close</button></div>`
     +`<p class="note" style="margin:0 0 12px">Tap a photo to use it or drop it · at least one must stay `
     +`<b style="color:var(--ink)">using ${refmode==="match"
         ? `${selBy.rgb[cls].length} daytime and ${selBy.ir[cls].length} night`
         : sel[cls].length} right now</b></p>`
     +`<div class="qgrid">${tiles}</div>`
-    +`<div class="row" style="justify-content:flex-end;margin-top:14px">`
-    +`<button data-close>Close</button></div>`;
+    ;
   d.querySelectorAll("[data-t]").forEach(el=>el.onclick=()=>{
     const k=+el.dataset.t, cur=setFor(k);
     if(cur.includes(k)){ if(cur.length>1) writeFor(k, cur.filter(x=>x!==k)); }
@@ -1549,7 +1554,9 @@ fetch("data.json").then(r=>{
   });
   document.getElementById("about").onclick=()=>{
     const d=document.getElementById("dlg");
-    d.innerHTML=`<h3 style="margin-top:0">The models compared</h3>
+    d.innerHTML=`<div class="dhead"><h3>The models compared</h3>`
+      +`<button onclick="document.getElementById('dlg').close()">Close</button></div>`
+      +`
       <p class="note">All three are the same ViT-S/16 and differ only in how they were
       trained. <b style="color:var(--ink)">No classifier is trained</b>: a prediction is
       the nearest reference by cosine distance.</p>
@@ -1628,7 +1635,7 @@ fetch("data.json").then(r=>{
       camera's signature</b> about as much as on the animal. The attention maps agree:
       A, C and A′ look in the same places, and fine-tuning did not move their gaze onto
       the animal.</p>
-      <div class="row" style="justify-content:flex-end"><button onclick="document.getElementById('dlg').close()">Close</button></div>`;
+      `;
     d.showModal();
   };
   setK(1);
