@@ -766,11 +766,23 @@ async function session(m){
 }
 
 // person 4's transform: squash to 224x224 -- no crop -- then ImageNet stats.
+//
+// imageSmoothingQuality matters here and the default is wrong for us. The
+// reference features this photo gets compared against came from PIL, through
+// torchvision Resize((224,224)), which is bilinear WITH antialias. A browser's
+// default downscale is cheaper than that, and measured against the cached fp32
+// feature of the same image it costs about 0.012 of cosine on average and
+// 0.042 on the worst image, where a properly antialiased filter costs 0.003.
+// Dropping the antialias altogether -- nearest -- costs 0.088, so this is the
+// axis that matters, not the int8 quantisation (0.004).
 function toTensor(img){
   const c = document.createElement("canvas");
   c.width = 224; c.height = 224;
-  c.getContext("2d").drawImage(img, 0, 0, 224, 224);
-  const px = c.getContext("2d").getImageData(0, 0, 224, 224).data;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, 224, 224);
+  const px = ctx.getImageData(0, 0, 224, 224).data;
   const out = new Float32Array(3 * 224 * 224);
   for (let i = 0, n = 224 * 224; i < n; i++)
     for (let ch = 0; ch < 3; ch++)
@@ -1013,6 +1025,7 @@ fetch("data.json").then(r=>{
       <table><tbody>
       <tr><td><b>A</b></td><td class="note">DINO trained on ImageNet stills, left alone</td></tr>
       <tr><td><b>C</b></td><td class="note">A, fine-tuned on <b style="color:var(--ink)">wildlife video</b> with DoRA (ICLR 2024), no labels</td></tr>
+      <tr><td><b>A&#39;</b></td><td class="note">A, fine-tuned on <b style="color:var(--ink)">single frames pulled from the same clips</b> with DINO \u2014 same material and budget as C, so C vs A&#39; isolates the method</td></tr>
       </tbody></table>
       <p class="note">Research question: does fine-tuning on video improve one-shot species recognition on camera-trap images?</p>
 
