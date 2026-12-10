@@ -65,3 +65,11 @@ demo/*.onnx
 demo/*.onnx.txt
 demo/*.onnx.data
 demo/ort/
+
+# split graph parts for the demo, rebuilt by scripts/build_demo.py
+demo/model_*.part*.txt
+
+# evaluation handoff: the feature caches and the backbone are copied in
+# locally for sending, not tracked (5.6 MB and 83 MB)
+deliver/for_eval/*.npz
+deliver/for_eval/*.pth

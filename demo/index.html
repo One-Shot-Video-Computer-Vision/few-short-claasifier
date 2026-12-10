@@ -1,234 +1,394 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>One-shot Wildlife ID — ลองเลือกภาพตัวอย่าง 1 ใบต่อสปีชีส์</title>
+<title>One-shot Wildlife ID</title>
 <meta name="claude:search" content="An interactive one-shot wildlife classification demo for camera-trap photos. Pick one reference photo per species from eleven animals, and the page classifies a sample of camera-trap queries by nearest prototype in feature space, showing accuracy and every mistake. You can switch between an ImageNet-pretrained backbone and one fine-tuned on wildlife video, and redraw references to see how much the single choice matters. Like a small hands-on demo of few-shot image recognition.">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
+/* Palette: the indigo ramp #3e46ab -> #e2e3f5 a classmate picked on coolors.
+   Light only, on purpose: the page background is one step lighter than
+   the ramp's palest swatch
+   and white cards lift off it. Correct and wrong keep green and red, which
+   the ramp cannot express and which must stay apart from the accent to be
+   read at a glance.
+   Layout: sticky bar, a stat band, a toolbar of segmented controls, then
+   three numbered sections. Figures are monospaced throughout. */
 :root{
-  --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2b313d;
-  --ink:#e8ecf3; --dim:#98a2b3; --ok:#3ddc97; --bad:#ff6b6b; --acc:#7aa2f7;
+  color-scheme:light;
+  --bg:#eff0fa;      --panel:#ffffff;   --panel2:#e7e9f6;
+  --line:#d8dbef;    --line2:#c5c8ea;
+  --ink:#191b2e;     --ink2:#474b74;    --dim:#6f7398;
+  --acc:#434bbb;     --acc-soft:#dcdef3;
+  --ok:#1f7a4d;      --ok-soft:#dcefe3;
+  --bad:#bf3b32;     --bad-soft:#f9e1df;
+  --r:12px;          --r-sm:8px;
+  --shadow:0 1px 2px #1b1f4a14, 0 6px 22px #1b1f4a14;
+  --ring:0 0 0 2px var(--bg), 0 0 0 4px var(--acc);
+  --fs-display:clamp(1.5rem,1.2rem + 1.4vw,2rem);
 }
+
 *{box-sizing:border-box}
+html,body{min-height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);
-  font-family:"IBM Plex Sans Thai",system-ui,sans-serif;line-height:1.55}
-.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 72px}
-h1{font-size:1.45rem;margin:0 0 4px;font-weight:600}
-.sub{color:var(--dim);font-size:.9rem;margin:0 0 20px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;
-  padding:16px;margin-bottom:16px}
-.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-button{font-family:inherit;font-size:.9rem;color:var(--ink);background:var(--panel2);
-  border:1px solid var(--line);border-radius:9px;padding:8px 14px;cursor:pointer}
-button:hover{border-color:var(--acc)}
-button.on{background:var(--acc);border-color:var(--acc);color:#0b0e13;font-weight:600}
-.big{font-family:"IBM Plex Mono",monospace;font-size:2.6rem;line-height:1;
-  font-weight:500}
-.lbl{color:var(--dim);font-size:.78rem;text-transform:uppercase;letter-spacing:.06em}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px}
-.sp{background:var(--panel2);border:1px solid var(--line);border-radius:11px;
-  overflow:hidden;cursor:pointer;text-align:center}
-.sp:hover{border-color:var(--acc)}
-.tile{width:100%;aspect-ratio:4/3;background-repeat:no-repeat;display:block}
-.sp .nm{font-size:.76rem;padding:5px 4px 6px;color:var(--dim)}
-.sp .nm b{color:var(--ink);font-weight:600;display:block;font-size:.8rem}
-.badge{position:absolute;top:5px;left:5px;font-size:.64rem;padding:1px 5px;
-  border-radius:5px;background:#0009;color:#fff;backdrop-filter:blur(3px)}
-.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:9px}
-.q{position:relative;border-radius:10px;overflow:hidden;border:2px solid transparent}
-.q.ok{border-color:var(--ok)}
-.q.no{border-color:var(--bad)}
-.q .cap{position:absolute;left:0;right:0;bottom:0;font-size:.7rem;padding:3px 5px;
-  background:linear-gradient(transparent,#000c 45%);color:#fff}
-.q .cap i{font-style:normal;color:#ffd7d7}
-table{border-collapse:collapse;width:100%;font-size:.86rem}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
-th{color:var(--dim);font-weight:400;font-size:.76rem}
-td.n{font-family:"IBM Plex Mono",monospace;text-align:right}
+  font-family:"IBM Plex Sans",system-ui,-apple-system,sans-serif;
+  line-height:1.55;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1140px;margin:0 auto;padding:0 16px 80px}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;
+  font-variant-numeric:tabular-nums}
+
+/* ---- sticky bar ---- */
+.topbar{position:sticky;top:0;z-index:30;background:var(--bg);background:color-mix(in srgb,var(--bg) 88%,transparent);
+  backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.topbar .in{max-width:1140px;margin:0 auto;padding:10px 16px;
+  display:flex;gap:14px;align-items:center}
+.brand{display:flex;align-items:baseline;gap:9px;min-width:0}
+.brand b{font-size:1rem;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+.brand span{color:var(--dim);font-size:.78rem;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.topbar .live{margin-left:auto;display:flex;align-items:baseline;gap:7px;
+  padding:4px 11px;border:1px solid var(--line);border-radius:999px;
+  background:var(--panel)}
+.topbar .live b{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;
+  font-size:1rem;font-weight:500}
+.topbar .live span{font-size:.72rem;color:var(--dim)}
+
+h1{font-size:var(--fs-display);margin:26px 0 6px;font-weight:600;
+  letter-spacing:-.02em;text-wrap:balance}
+.sub{color:var(--ink2);font-size:.95rem;margin:0 0 20px;text-wrap:pretty}
+
+/* ---- stat band ---- */
+.stats{display:grid;gap:12px;margin-bottom:14px;
+  grid-template-columns:minmax(220px,1.35fr) repeat(3,minmax(130px,1fr))}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
+  padding:14px 16px;display:flex;flex-direction:column;justify-content:center}
+.stat.hero{box-shadow:var(--shadow);
+  background:var(--panel);
+  background:linear-gradient(145deg,var(--panel),color-mix(in srgb,var(--acc-soft) 55%,var(--panel)))}
+.lbl{color:var(--dim);font-size:.7rem;text-transform:uppercase;
+  letter-spacing:.09em;font-weight:500}
+.big{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;
+  font-size:2.7rem;line-height:1.05;font-weight:500;letter-spacing:-.03em;
+  margin-top:2px}
+.big em{font-style:normal;font-size:1.05rem;color:var(--dim);margin-left:1px}
+.stat .v{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;
+  font-size:1.35rem;font-weight:500;margin-top:3px;letter-spacing:-.01em}
+.stat .v.acc{color:var(--acc)}
 .note{color:var(--dim);font-size:.82rem}
-.bar{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}
-.bar>i{display:block;height:100%;background:var(--acc)}
+#accsub{margin-top:5px;font-size:.8rem;color:var(--ink2)}
+
+/* ---- toolbar ---- */
+.tools{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
+  padding:12px 14px;margin-bottom:22px;display:flex;gap:10px 22px;flex-wrap:wrap}
+.tool{display:flex;flex-direction:column;gap:6px;min-width:0}
+.seg{display:flex;background:var(--panel2);border:1px solid var(--line);
+  border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;border-radius:999px;
+  padding:5px 13px;font-size:.84rem;color:var(--ink2);cursor:pointer;
+  font-family:inherit;white-space:nowrap;transition:background .14s,color .14s}
+.seg button:hover{color:var(--ink)}
+.seg button.on{background:var(--panel);color:var(--ink);font-weight:600;
+  box-shadow:0 1px 2px #0000001a}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--panel2);color:var(--ink2);
+  border-radius:999px;padding:4px 11px;font-size:.8rem;cursor:pointer;
+  font-family:inherit;transition:background .14s,border-color .14s,color .14s,opacity .14s}
+.chip:hover{border-color:var(--acc)}
+.chip[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);
+  color:#fff;font-weight:600}
+.chip[aria-pressed="false"]{opacity:.5;text-decoration:line-through}
+button{font-family:inherit;font-size:.86rem;color:var(--ink);background:var(--panel2);
+  border:1px solid var(--line);border-radius:999px;padding:6px 14px;cursor:pointer;
+  transition:border-color .14s,background .14s}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);border-color:var(--acc);
+  color:var(--panel);font-weight:600}
+:focus-visible{outline:none;box-shadow:var(--ring)}
+
+/* ---- sections ---- */
+section{margin-bottom:22px}
+.head{display:flex;gap:12px;align-items:baseline;justify-content:space-between;
+  flex-wrap:wrap;margin-bottom:10px}
+.head h2{font-size:1rem;font-weight:600;margin:0;letter-spacing:-.01em;
+  display:flex;align-items:baseline;gap:9px}
+.head h2 i{font-style:normal;font-family:"IBM Plex Mono",monospace;
+  font-size:.72rem;color:var(--acc);border:1px solid var(--line);
+  border-radius:6px;padding:1px 6px;background:var(--acc-soft)}
+.card{background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r);padding:14px;box-shadow:var(--shadow)}
+
+/* ---- reference cards ---- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:10px}
+.sp{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-sm);
+  overflow:hidden;cursor:pointer;text-align:left;padding:0;
+  transition:border-color .14s,transform .14s,box-shadow .14s}
+.sp:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
+.tile{width:100%;aspect-ratio:4/3;background-repeat:no-repeat;display:block}
+.sp .nm{font-size:.72rem;padding:6px 8px 8px;color:var(--dim);line-height:1.35}
+.sp .nm b{color:var(--ink);font-weight:600;display:block;font-size:.82rem}
+.badge{position:absolute;top:6px;left:6px;font-size:.62rem;padding:1px 6px;
+  border-radius:5px;background:#000000a6;color:#fff;backdrop-filter:blur(3px);
+  font-family:"IBM Plex Mono",monospace;letter-spacing:.03em}
+
+/* ---- query tiles ---- */
+.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(134px,1fr));gap:9px}
+.q{position:relative;border-radius:var(--r-sm);overflow:hidden;
+  border:1px solid var(--line);background:var(--panel2)}
+.q.ok{border-color:var(--line);border-color:color-mix(in srgb,var(--ok) 55%,var(--line))}
+.q.no{border-color:var(--line);border-color:color-mix(in srgb,var(--bad) 60%,var(--line))}
+.q::after{content:"";position:absolute;inset:0 auto 0 0;width:3px}
+.q.ok::after{background:var(--ok)}
+.q.no::after{background:var(--bad)}
+.q .cap{position:absolute;left:0;right:0;bottom:0;font-size:.69rem;
+  padding:14px 6px 5px;line-height:1.35;
+  background:linear-gradient(transparent,#000000d9 55%);color:#fff}
+.q .cap i{font-style:normal;color:#ffc9bf;font-weight:600}
+
+/* ---- table ---- */
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500;font-size:.7rem;text-transform:uppercase;
+  letter-spacing:.07em}
+tr:last-child td{border-bottom:0}
+td.n{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;
+  color:var(--ink2)}
+.bar{background:var(--panel2);border-radius:999px;height:7px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc);border-radius:999px}
+
+/* ---- dialogs ---- */
 dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);
-  border-radius:14px;padding:18px;max-width:min(92vw,760px)}
-dialog::backdrop{background:#000b}
+  border-radius:var(--r);max-width:620px;width:calc(100% - 32px);padding:20px;
+  box-shadow:0 20px 60px #0000004d}
+dialog::backdrop{background:#000000a6;backdrop-filter:blur(2px)}
+dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
+
+.readme{background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r);padding:16px 18px;font-size:.86rem;color:var(--ink2);
+  line-height:1.7}
+.readme b{color:var(--ink)}
+
+/* per-class score, one cell per animal.  The bar is drawn against the best
+   class in the current run, so the shape of the profile is the message. */
+.pc{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));
+  gap:8px;margin:0 0 18px}
+.pc>div{background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r-sm);padding:8px 10px 9px}
+.pc .n{font-size:.72rem;color:var(--dim);display:flex;justify-content:space-between;
+  gap:6px;align-items:baseline}
+.pc .n b{color:var(--ink);font-weight:600;font-size:.78rem}
+.pc .v{font-family:"IBM Plex Mono",monospace;font-size:.86rem;color:var(--ink)}
+.pc .bar{height:4px;border-radius:3px;background:var(--line);margin-top:6px;
+  overflow:hidden}
+.pc .bar i{display:block;height:100%;background:var(--acc);border-radius:3px;
+  transition:width .18s}
+.pc .lo i{background:var(--bad)}
+
+/* confusion matrix.  Rows are the true animal, so a row sums to the number of
+   photos of it; the diagonal is what went right. */
+.cmwrap{margin:0 0 18px}
+.cm{display:grid;gap:2px;margin-top:8px;overflow-x:auto}
+.cm .hd{font-size:.62rem;color:var(--dim);writing-mode:vertical-rl;
+  transform:rotate(180deg);height:62px;display:flex;align-items:flex-end;
+  justify-content:center;padding-bottom:2px}
+.cm .rl{font-size:.68rem;color:var(--ink2);white-space:nowrap;display:flex;
+  align-items:center;justify-content:flex-end;padding-right:7px}
+.cm .c{aspect-ratio:1;border-radius:3px;display:flex;align-items:center;
+  justify-content:center;font-size:.58rem;color:var(--ink);
+  font-family:"IBM Plex Mono",monospace;min-width:20px}
+.cm .c.d{outline:1px solid var(--acc);outline-offset:-1px}
+
+
+@media (max-width:760px){
+  .stats{grid-template-columns:1fr 1fr}
+  .stats .stat.hero{grid-column:1 / -1}
+  .topbar .live{display:none}
+}
+@media (max-width:430px){
+  .stats{grid-template-columns:1fr}
+  .brand span{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none !important;animation:none !important}
+  .sp:hover{transform:none}
+}
 </style>
 </head>
 <body>
+<div class="topbar"><div class="in">
+  <div class="brand"><b>One-shot Wildlife ID</b><span>show it one photo of each animal, then let it guess</span></div>
+  <div class="live"><b id="acclive">—</b><span>% right</span></div>
+</div></div>
+
 <div class="wrap">
-  <h1>One-shot Wildlife ID</h1>
-  <p class="sub">เลือกภาพตัวอย่าง <b>1 ใบต่อสปีชีส์</b> แล้วระบบจะทายภาพจากกล้องดักถ่ายที่เหลือ — ไม่มีการเทรนโมเดลใหม่ ใช้แค่ระยะห่างของ feature</p>
+  <h1>Show the model one photo of an animal. Can it find that animal again?</h1>
+  <p class="sub">Pick <b>one example photo of each animal</b>. Every photo becomes 384 numbers; the closest one wins — <b>nothing is trained</b>.</p>
 
-  <div class="card">
-    <div class="row" style="justify-content:space-between">
-      <div>
-        <div class="lbl">ความแม่นยำ</div>
-        <div class="big"><span id="acc">—</span><span style="font-size:1.1rem;color:var(--dim)">%</span></div>
-        <div class="note" id="accsub">&nbsp;</div>
-      </div>
-      <div>
-        <div class="lbl">โมเดล</div>
-        <div class="row" id="models" style="margin-top:6px"></div>
-      </div>
-      <div>
-        <div class="lbl">ภาพตัวอย่างต่อสปีชีส์ (k)</div>
-        <div class="row" id="ks" style="margin-top:6px"></div>
-      </div>
-      <div>
-        <div class="lbl">สปีชีส์ที่ให้ทาย</div>
-        <div class="row" id="grp" style="margin-top:6px"></div>
-      </div>
-      <div>
-        <div class="lbl">ภาพตัวอย่าง</div>
-        <div class="row" style="margin-top:6px">
-          <button id="shuffle">สุ่มใหม่</button>
-          <button id="allcolour">ภาพสี</button>
-          <button id="allir">ภาพ IR</button>
-        </div>
-      </div>
-      <div>
-        <div class="lbl">ภาพของคุณเอง</div>
-        <div class="row" style="margin-top:6px">
-          <button id="tryown">ลองภาพของคุณ</button>
-          <button id="myclass">เพิ่มคลาสเอง</button>
-        </div>
-      </div>
+
+  <div class="stats">
+    <div class="stat hero">
+      <div class="lbl">Answers it got right</div>
+      <div class="big"><span id="acc">—</span><em>%</em></div>
+      <div id="accsub">&nbsp;</div>
+    </div>
+    <div class="stat">
+      <div class="lbl">Right out of</div>
+      <div class="v" id="okn">—</div>
+    </div>
+    <div class="stat">
+      <div class="lbl">Pure guessing gets</div>
+      <div class="v" id="chance">—</div>
+    </div>
+    <div class="stat">
+      <div class="lbl">Better than guessing by</div>
+      <div class="v acc" id="ratio">—</div>
+      <div class="note">times</div>
     </div>
   </div>
 
-  <div class="card">
-    <div class="row" style="justify-content:space-between;margin-bottom:10px">
-      <b>1. ภาพตัวอย่าง (reference)</b>
-      <span class="note">แตะที่สปีชีส์เพื่อเลือกภาพเอง · <span style="color:var(--acc)">IR</span> = อินฟราเรดกลางคืน · <b style="color:var(--ink)">×n</b> = ใช้ n ใบเฉลี่ยกัน</span>
-    </div>
-    <div class="note" id="refnote" style="margin-bottom:10px"></div>
-    <div class="grid" id="refs"></div>
+  <div class="pc" id="pc"></div>
+
+  <div class="cmwrap">
+    <span class="lbl">What it confuses — row is the animal, column is the answer</span>
+    <div class="cm" id="cm"></div>
+    <div class="note" id="cmtop"></div>
   </div>
 
-  <div class="card">
-    <div class="row" style="justify-content:space-between;margin-bottom:10px">
-      <b>2. ผลการทาย</b>
-      <div class="row">
-        <button class="on" data-f="all">ทั้งหมด</button>
-        <button data-f="wrong">ที่ทายผิด</button>
-        <button data-f="colour">ภาพสี</button>
-        <button data-f="ir">ภาพ IR</button>
-        <button data-f="near">สัตว์ใกล้</button>
-        <button data-f="far">สัตว์ไกล</button>
+  <div class="tools">
+    <div class="tool" style="flex:1 1 100%"><span class="lbl">Animals in the test</span>
+      <div class="row" id="picks" style="gap:6px"></div>
+      <div class="note" id="picknote" style="margin-top:2px"></div></div>
+    <div class="tool" style="flex:1 1 320px"><span class="lbl">Which model answers</span>
+      <div class="seg" id="models"></div>
+      <div class="note" id="mdesc" style="margin-top:2px"></div></div>
+    <div class="tool"><span class="lbl">Example photos shown per animal</span><div class="seg" id="ks"></div></div>
+    <div class="tool"><span class="lbl">Which animals it may answer with</span><div class="seg" id="grp"></div></div>
+    <div class="tool"><span class="lbl">Change the examples</span><div class="row">
+      <button id="shuffle">Pick different ones</button>
+      <button id="allcolour">Use daytime photos</button>
+      <button id="allir">Use night photos</button>
+    </div></div>
+    <div class="tool"><span class="lbl">Bring your own</span><div class="row">
+      <button id="tryown">Upload a photo</button>
+      <button id="myclass">Teach it a new animal</button>
+    </div></div>
+  </div>
+
+  <section>
+    <div class="head">
+      <h2><i>01</i> The example photos it learns from</h2>
+      <span class="note">Tap an animal to pick its photo yourself · <b style="color:var(--acc)">IR</b> = night shot, black and white · <b style="color:var(--ink)">×n</b> = n photos averaged together</span>
+    </div>
+    <div class="card">
+      <div class="note" id="refnote" style="margin-bottom:10px"></div>
+      <div class="grid" id="refs"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head">
+      <h2><i>02</i> What it answered</h2>
+      <div class="seg">
+        <button class="on" data-f="all">All</button>
+        <button data-f="wrong">Mistakes only</button>
+        <button data-f="colour">Daytime</button>
+        <button data-f="ir">Night</button>
+        <button data-f="near">Animal close</button>
+        <button data-f="far">Animal far away</button>
       </div>
     </div>
-    <div class="qgrid" id="qs"></div>
-  </div>
+    <div class="card">
+      <div class="qgrid" id="qs"></div>
+    </div>
+  </section>
 
-  <div class="card">
-    <b>3. แยกตามสปีชีส์</b>
-    <table id="per"><thead><tr><th>สปีชีส์</th><th>ถูก</th><th></th></tr></thead><tbody></tbody></table>
-  </div>
+  <section>
+    <div class="head"><h2><i>03</i> Which animals it finds easy</h2></div>
+    <div class="card">
+      <table id="per"><thead><tr><th>Animal</th><th>Got right</th><th></th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
 
-  <div class="card note">
-    <b style="color:var(--ink)">อ่านผลอย่างไร</b><br>
-    11 สปีชีส์ · ทายถูกแบบสุ่ม = <b style="color:var(--ink)">9.1%</b> ·
-    ภาพทดสอบ <b style="color:var(--ink)">550 ใบ ชุดเดียวกับที่รายงานใช้</b> ·
-    ภาพตัวอย่างให้เลือก 8 ใบต่อสปีชีส์<br>
-    โมเดล A ในหน้านี้ได้ <b style="color:var(--ink)">20.4%</b> ที่ k=1 ตรงกับ
-    <b style="color:var(--ink)">20.5% ± 4.0</b> ในรายงาน · ที่ k=5 หน้านี้ได้ 31.0% ส่วนรายงานได้ 34.7%
-    เพราะรายงานสุ่มภาพตัวอย่างจากคลัง ~120 ใบต่อสปีชีส์ ขณะที่หน้านี้ให้เลือกจาก 8 ใบ<br>
-    กด “สุ่มใหม่” ซ้ำ ๆ ที่ k=1 จะเห็นตัวเลขแกว่งหลาย % — <b style="color:var(--ink)">การเลือกภาพตัวอย่างใบเดียวสำคัญมาก</b>
-    นี่คือเหตุผลที่รายงานต้องเฉลี่ยหลายรอบ ไม่ใช่เลือกภาพสวย ๆ ใบเดียว<br>
-    แล้วลองเพิ่ม <b style="color:var(--ink)">k</b> — ความแม่นขึ้นและแกว่งน้อยลง เพราะ prototype
-    เฉลี่ยจากหลายใบ (ในรายงาน k=1 20.5% · k=5 34.7% · k=10 38.1%)
-    <br><br><b style="color:var(--ink)">ลองภาพของคุณเอง</b><br>
-    ปุ่มนี้รันโมเดลในเบราว์เซอร์ของคุณเอง — <b style="color:var(--ink)">ภาพไม่ถูกส่งไปไหนทั้งสิ้น</b><br>
-    ใช้โมเดลย่อขนาด int8 ซึ่งให้ feature ใกล้เคียงของจริงมาก (cosine 0.994–0.996 เทียบ PyTorch)
-    แต่ไม่เท่ากันเป๊ะ จึงไม่ใช่ตัวเลขที่ใช้ในรายงาน<br>
-    ภาพของคุณจะถูกเทียบกับ <b style="color:var(--ink)">ภาพตัวอย่างที่คุณเลือกไว้ด้านบน</b>
-    ดังนั้นเปลี่ยน k หรือเปลี่ยนภาพตัวอย่างแล้วผลจะเปลี่ยนด้วย
-
-    <br><br><b style="color:var(--ink)">เพิ่มคลาสเอง</b><br>
-    นี่คือข้อเรียกร้องของวิธีนี้ที่จับต้องได้ที่สุด — <b style="color:var(--ink)">คลาสหนึ่งคือเวกเตอร์หนึ่งตัว</b>
-    การเพิ่มสปีชีส์ที่ 12 จึงคือการเพิ่มเวกเตอร์อีกตัว <b style="color:var(--ink)">ไม่มีการเทรนใด ๆ</b><br>
-    ถ้าใส่หลายรูป ระบบจะเฉลี่ยเวกเตอร์แล้ว normalize — สูตรเดียวกับ prototype ของ 11 คลาสที่เหลือเป๊ะ<br>
-    ติ๊ก “รวมคลาสของฉัน” แล้วดูความแม่นของ 550 ภาพ: มันจะ <b style="color:var(--ink)">ลดลงหรือเท่าเดิม</b>
-    เพราะภาพทดสอบไม่มีคลาสของคุณ — <b style="color:var(--ink)">ยิ่งคลาสเยอะ งานยิ่งยาก</b> คือราคาที่ต้องจ่าย
-
-    <br><br><b style="color:var(--ink)">เรื่องกลุ่มสปีชีส์</b><br>
-    คลิปวิดีโอที่ใช้ปรับโมเดล C มี 6 สปีชีส์นี้จริง (สุนัข กวาง กระรอก จิ้งจอก แรคคูน บ็อบแคท)
-    ส่วนกระต่ายกับแมวมีแค่ <b style="color:var(--ink)">ญาติในสกุลเดียวกัน</b> (กระต่ายป่า/แมวป่า)
-    และโคโยตี พอสซัม สกั๊งค์ <b style="color:var(--ink)">ไม่มีในคลิปเลย</b><br>
-    เราวัดแล้วว่า C ดีขึ้นบนกลุ่ม “อยู่ในวิดีโอ” (+0.5) และ
-    <b style="color:var(--ink)">แย่ลงบนกลุ่มตัวแทนใกล้เคียง</b> (−2.0) — ป้ายที่ “เกือบถูก”
-    แย่กว่าไม่มีวิดีโอเลย (−1.4)<br><br>
-    <b style="color:var(--ink)">เรื่องสภาพแวดล้อม</b><br>
-    <b style="color:var(--ink)">ภาพที่จะทาย</b> เป็นกลางวันหรือ IR · สัตว์ใกล้หรือไกล · กล้องไหน —
-    <b style="color:var(--ink)">ไม่ทำให้ C ได้เปรียบเลย</b> เมื่อเทียบในสปีชีส์เดียวกัน<br>
-    แต่ <b style="color:var(--ink)">ภาพตัวอย่าง</b> ต่างออกไป: ถ้า reference เป็น IR
-    <b style="color:var(--ink)">C ชนะ A +0.6</b> · ถ้าเป็นภาพสี <b style="color:var(--ink)">C แพ้ 0.7</b>
-    (ลองกดปุ่ม “ภาพ IR” กับ “ภาพสี” ด้านบนแล้วสลับโมเดลดู)<br>
-    อ่านได้ว่า การปรับด้วยวิดีโอช่วยมากที่สุด<b style="color:var(--ink)">ตอนที่ภาพตัวอย่างใบเดียวให้ข้อมูลน้อยที่สุด</b>
-    <button id="about" style="margin-top:10px">เกี่ยวกับโมเดล</button>
+  <div style="margin-top:4px">
+    <button id="about">About the models, the data and the results</button>
   </div>
 </div>
 
 <dialog id="dlg"></dialog>
 <dialog id="pick"></dialog>
 <dialog id="mine">
-  <h3 style="margin:0 0 4px">คลาสของคุณเอง</h3>
+  <h3 style="margin:0 0 4px">Teach it a new animal</h3>
   <p class="note" style="margin:0 0 12px">
-    ตั้งชื่อแล้วเลือกรูป 1 ใบขึ้นไป — ระบบจะสร้าง prototype ให้ทันที
-    <b style="color:var(--ink)">ไม่มีการเทรนอะไรเลย</b> นี่คือสิ่งที่ one-shot ทำได้<br>
-    เก็บไว้ในเบราว์เซอร์คุณ (เฉพาะเวกเตอร์ 384 ตัวเลขกับรูปย่อ ไม่ใช่รูปจริง) ·
-    รีเฟรชแล้วยังอยู่
+    Give it a name, choose one or more photos, and the model can answer with it
+    immediately — <b style="color:var(--ink)">without being trained</b>. That is the whole
+    point of the method.<br>
+    Kept in your browser (just the 384 numbers and a thumbnail, not the photo itself), so
+    it is still there after a refresh.
   </p>
   <div class="row" style="margin-bottom:10px">
-    <input id="mname" placeholder="ชื่อคลาส เช่น แมวบ้านฉัน" style="flex:1;min-width:180px;
+    <input id="mname" placeholder="Name it, e.g. my cat" style="flex:1;min-width:180px;
       background:var(--panel2);border:1px solid var(--line);border-radius:9px;
       padding:8px 12px;color:var(--ink);font-family:inherit;font-size:.9rem">
     <input type="file" id="mfile" accept="image/*" multiple style="color:var(--dim)">
+    <button id="msave" class="on">Save</button>
   </div>
   <div id="mstat" class="note"></div>
   <div id="mlist" class="grid" style="margin-top:12px"></div>
-  <label class="note" style="display:block;margin-top:12px;cursor:pointer">
-    <input type="checkbox" id="minc"> รวมคลาสของฉันในการทดสอบ 550 ภาพด้วย
-    (ภาพทดสอบไม่มีคลาสพวกนี้ ความแม่นจึงมีแต่เท่าเดิมหรือลดลง — นั่นคือราคาของการเพิ่มคลาส)
-  </label>
+  <p class="note" style="margin:12px 0 0">
+    An animal you save is answered with straight away. None of the 550 test photos is
+    actually your animal, so the score can only stay the same or drop — that is what
+    every extra choice costs. <b style="color:var(--ink)">Remove</b> it to put the score
+    back.
+  </p>
   <div class="row" style="justify-content:flex-end;margin-top:14px">
-    <button id="mclose">ปิด</button>
+    <button id="mclose">Close</button>
   </div>
 </dialog>
 <dialog id="up">
-  <h3 style="margin:0 0 4px">ลองภาพของคุณเอง</h3>
+  <h3 style="margin:0 0 4px">Upload a photo of your own</h3>
   <p class="note" style="margin:0 0 12px">
-    เลือกรูปสัตว์ แล้วระบบจะเทียบกับภาพตัวอย่างที่คุณเลือกไว้ด้านบน —
-    คำนวณในเครื่องคุณทั้งหมด <b style="color:var(--ink)">ไม่มีการอัปโหลดไปไหน</b><br>
-    ครั้งแรกต้องโหลดโมเดล ~22 MB · ใช้โมเดลย่อ (int8) ผลจึงอาจต่างจากตารางเล็กน้อย
+    Choose a photo of an animal and the model compares it against the example photos you
+    picked above. It all runs inside your browser;
+    <b style="color:var(--ink)">the photo never leaves your computer</b>.<br>
+    The first try downloads about 22 MB. That copy of the model is slightly compressed, so
+    its answer can differ a little from the tables.
   </p>
-  <input type="file" id="upfile" accept="image/*"
-         style="color:var(--dim);margin-bottom:12px">
+  <div class="row" style="margin-bottom:12px">
+    <input type="file" id="upfile" accept="image/*" style="color:var(--dim);flex:1">
+    <button id="upgo" class="on">Identify</button>
+  </div>
   <div id="upstat" class="note"></div>
   <div id="upres" style="margin-top:12px"></div>
   <div class="row" style="justify-content:flex-end;margin-top:14px">
-    <button id="upclose">ปิด</button>
+    <button id="upclose">Close</button>
   </div>
 </dialog>
 <script src="ort/ort.wasm.min.js"></script>
 
 <script>
 const MODELS = ["A", "C", "A'"];
-const KS = [1, 2, 3, 5, 8];
+// 50 is the largest round number every species can supply: the reference
+// pool is camera-disjoint from the queries, and squirrel has only 64 in it.
+const KS = [1, 5, 10, 30, 50];
 const GROUPS = [
-  ["all",    "ทั้งหมด",        "ทั้ง 11 สปีชีส์"],
-  ["seen",   "อยู่ในวิดีโอ",   "6 สปีชีส์ที่คลิปฝึกมีจริง"],
-  ["proxy",  "ตัวแทนใกล้เคียง", "กระต่าย/แมว ที่คลิปมีแค่ญาติในสกุลเดียวกัน"],
-  ["unseen", "ไม่อยู่ในวิดีโอ", "3 สปีชีส์ที่คลิปไม่มีเลย"],
+  ["all",    "All 11 animals",   "every animal in the test set"],
+  ["seen",   "Were in the video", "the 6 animals the training video really shows"],
+  ["proxy",  "Only a cousin was", "rabbit, cat and coyote \u2014 the video has a hare, "
+                                 + "wild cats and a wolf instead"],
+  ["unseen", "Never in the video", "the 2 animals the video never shows at all"],
 ];
 let D=null, F={}, sel={}, model=MODELS[0], filt="all", K=1, openCls=null, grp="all";
+// animals the visitor switched off by hand, on top of whichever group is chosen
+let dropped = new Set();
 
 // The classes currently in play. Restricting them changes the task, so the
 // chance level below is recomputed from this, never left at 1/11.
 function active(){
-  return grp==="all" ? D.classes
-       : D.classes.filter((c,i)=>D.group[i]===grp);
+  const base = grp==="all" ? D.classes
+             : D.classes.filter((c,i)=>D.group[i]===grp);
+  const kept = base.filter(c=>!dropped.has(c));
+  // two is the smallest number that still poses a question
+  return kept.length >= 2 ? kept : base;
 }
 
 const cosDot=(a,b,d)=>{let s=0;for(let i=0;i<d;i++)s+=a[i]*b[i];return s;};
@@ -268,7 +428,7 @@ function proto(cls){
 }
 
 function classify(){
-  const d=D.dim, cs=active().concat(incMine ? mine() : []);
+  const d=D.dim, cs=active().concat(mine());
   const protos=cs.map(protoOf);
   const qs=D.queries.filter(q=>active().includes(q.cls));
   let ok=0; const res=[];
@@ -285,35 +445,126 @@ function classify(){
 
 function kLabel(){
   const ns=[...new Set(D.classes.map(c=>sel[c].length))];
-  return ns.length===1 ? `k = ${ns[0]}` : `k ผสม (${Math.min(...ns)}–${Math.max(...ns)})`;
+  return ns.length===1
+    ? `${ns[0]} example photo${ns[0] > 1 ? "s" : ""} each`
+    : `${Math.min(...ns)}–${Math.max(...ns)} example photos each`;
 }
 
 function render(){
   const {res,acc,ok,n,nc}=classify();
-  const cs=active();
-  const extra=incMine ? mine().length : 0;
-  document.getElementById("acc").textContent=acc.toFixed(1);
-  document.getElementById("accsub").textContent=
-    `${kLabel()} · ${nc} คลาส${extra ? ` (รวมของคุณ ${extra})` : ""}`
-    + ` · ถูก ${ok} จาก ${n} ภาพ · สุ่มได้ ${(100/nc).toFixed(1)}%`;
+  const extra=mine().length;
+  // the example row must show every class the model can answer with, the
+  // visitor's own included, or a saved animal is invisible
+  const cs=active().concat(mine());
+  const chance = 100 / nc;
+  document.getElementById("acc").textContent = acc.toFixed(1);
+  document.getElementById("acclive").textContent = acc.toFixed(1);
+  document.getElementById("okn").textContent = `${ok} / ${n}`;
+  document.getElementById("chance").textContent = `${chance.toFixed(1)}%`;
+  document.getElementById("ratio").textContent =
+    chance > 0 ? `${(acc / chance).toFixed(1)}×` : "—";
+  document.getElementById("accsub").textContent =
+    `${kLabel()} · ${nc} animals to choose from${extra ? `, ${extra} added by you` : ""}`;
   document.querySelectorAll("[data-k]").forEach(b=>{
     b.className = (+b.dataset.k===K) ? "on" : "";
   });
   document.querySelectorAll("[data-g]").forEach(b=>{
     b.className = (b.dataset.g===grp) ? "on" : "";
   });
+  const inGroup = grp==="all" ? D.classes
+                : D.classes.filter((c,i)=>D.group[i]===grp);
+  const liveSet = new Set(cs);
+  document.querySelectorAll("#picks .chip").forEach(b=>{
+    const c = b.dataset.c, here = inGroup.includes(c);
+    b.hidden = !here;
+    b.setAttribute("aria-pressed", liveSet.has(c) ? "true" : "false");
+  });
+  const off = inGroup.filter(c=>!liveSet.has(c)).length;
+  document.getElementById("picknote").textContent = off
+    ? `${nc} of ${inGroup.length} animals in play · guessing would get ${(100/nc).toFixed(1)}%`
+    : `all ${inGroup.length} in play · guessing would get ${(100/nc).toFixed(1)}%`;
+
+  // per class, from the same run: counts in, accuracy out
+  const per={};
+  for(const r of res){ (per[r.cls]=per[r.cls]||[0,0])[1]++; if(r.good) per[r.cls][0]++; }
+  const pcEl=document.getElementById("pc");
+  pcEl.innerHTML="";
+  const accs=Object.keys(per).map(c=>100*per[c][0]/per[c][1]);
+  const top=Math.max(1,...accs);
+  active().forEach(c=>{
+    const p=per[c]; if(!p) return;
+    const a=100*p[0]/p[1], ci=D.classes.indexOf(c);
+    const el=document.createElement("div");
+    el.title=`${D.thai[ci]}: ${p[0]} of ${p[1]} right`;
+    el.innerHTML=`<div class="n"><b>${D.thai[ci]}</b><span class="v">${a.toFixed(0)}%</span></div>`
+      +`<div class="bar${a<chance?" lo":""}"><i style="width:${Math.round(100*a/top)}%"></i></div>`;
+    pcEl.appendChild(el);
+  });
+
+  // confusion, from the same run.  Columns include the visitor's own classes,
+  // because the model can answer with them even though no photo belongs to one.
+  const rows=active(), colsC=active().concat(mine());
+  const M={};
+  for(const c of rows) M[c]=Object.fromEntries(colsC.map(x=>[x,0]));
+  for(const r of res) if(M[r.cls] && r.pred in M[r.cls]) M[r.cls][r.pred]++;
+  const cm=document.getElementById("cm");
+  cm.style.gridTemplateColumns=`auto repeat(${colsC.length},minmax(20px,1fr))`;
+  cm.innerHTML="";
+  const cell=(h,cl)=>{const e=document.createElement("div");e.className=cl;e.innerHTML=h;return e;};
+  cm.appendChild(cell("","rl"));
+  colsC.forEach(c=>{
+    const ci=D.classes.indexOf(c);
+    cm.appendChild(cell(ci<0?c:D.thai[ci],"hd"));
+  });
+  rows.forEach(t=>{
+    const ti=D.classes.indexOf(t);
+    const tot=colsC.reduce((a,c)=>a+M[t][c],0) || 1;
+    cm.appendChild(cell(`<b style="color:var(--ink)">${D.thai[ti]}</b>`,"rl"));
+    colsC.forEach(p=>{
+      const v=M[t][p], f=Math.round(100*v/tot);
+      const base=t===p?"var(--acc)":"var(--bad)";
+      const e=cell(v||"", "c"+(t===p?" d":""));
+      e.style.background=`color-mix(in srgb, ${base} ${f}%, var(--panel2))`;
+      const pi=D.classes.indexOf(p);
+      e.title=`${v} of ${tot} ${D.thai[ti]} photos answered `
+             +`“${pi<0?p:D.thai[pi]}” (${f}%)`;
+      cm.appendChild(e);
+    });
+  });
+  // the three mistakes it makes most, named rather than left to be hunted for
+  const pairs=[];
+  for(const t of rows) for(const p of colsC) if(t!==p && M[t][p]) pairs.push([t,p,M[t][p]]);
+  pairs.sort((a,b)=>b[2]-a[2]);
+  document.getElementById("cmtop").innerHTML = pairs.length
+    ? "Most often: " + pairs.slice(0,3).map(([t,p,v])=>{
+        const ti=D.classes.indexOf(t), pi=D.classes.indexOf(p);
+        return `<b style="color:var(--ink)">${D.thai[ti]} → ${pi<0?p:D.thai[pi]}</b> (${v})`;
+      }).join(" · ")
+    : "";
 
   const refs=document.getElementById("refs");
   refs.innerHTML="";
   cs.forEach(c=>{
     const ci=D.classes.indexOf(c);
-    const ks=sel[c], it=D.items[idxOf(c,ks[0])];
     const el=document.createElement("div");
     el.className="sp";
+    if(ci<0){
+      // one of the visitor's own: it has a thumbnail, not a place in a sprite
+      // sheet, and sel[] holds nothing for it
+      const m=(CUSTOM[model]||{})[c]; if(!m) return;
+      el.innerHTML=`<div style="position:relative">`
+        +`<img src="${m.t}" style="width:100%;aspect-ratio:4/3;object-fit:cover;display:block">`
+        +`<span class="badge" style="left:auto;right:5px">yours</span>`
+        +(m.k>1?`<span class="badge">×${m.k}</span>`:"")
+        +`</div><div class="nm"><b>${c}</b>your own · tap to manage</div>`;
+      el.onclick=()=>{renderMine();document.getElementById("mine").showModal();};
+      refs.appendChild(el); return;
+    }
+    const ks=sel[c], it=D.items[idxOf(c,ks[0])];
     el.innerHTML=`<div style="position:relative"><span class="tile" style="${tileStyle(c,ks[0])}"></span>`
       +(it.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
       +(ks.length>1?`<span class="badge" style="left:auto;right:5px">×${ks.length}</span>`:"")
-      +`</div><div class="nm"><b>${D.thai[ci]}</b>${c}</div>`;
+      +`</div><div class="nm"><b>${D.thai[ci]}</b></div>`;
     el.onclick=()=>openPicker(c);
     refs.appendChild(el);
   });
@@ -323,7 +574,7 @@ function render(){
   const shown=res.filter(r=> filt==="all" || (filt==="wrong"&&!r.good)
                 || (filt==="ir"&&r.ir) || (filt==="colour"&&!r.ir)
                 || (filt==="near"&&r.size==="near") || (filt==="far"&&r.size==="far"));
-  if(!shown.length) qs.innerHTML=`<div class="note">ไม่มีภาพในกลุ่มนี้</div>`;
+  if(!shown.length) qs.innerHTML=`<div class="note">No images in this group</div>`;
   shown.forEach(r=>{
     const el=document.createElement("div");
     el.className="q "+(r.good?"ok":"no");
@@ -331,7 +582,7 @@ function render(){
     el.innerHTML=`<span class="tile" style="${tileStyle(r.cls,r.tile)}"></span>`
       +`<div class="cap">`+(r.good
           ? `✓ ${th(r.cls)}`
-          : `✗ ทาย <i>${th(r.pred)}</i><br>จริง ${th(r.cls)}`)
+          : `✗ answered <i>${th(r.pred)}</i><br>it was a ${th(r.cls)}`)
       +`</div>`
       +(r.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"");
     qs.appendChild(el);
@@ -344,7 +595,7 @@ function render(){
     const g=res.filter(r=>r.cls===c), nk=g.filter(r=>r.good).length;
     const p=g.length?100*nk/g.length:0;
     tb.insertAdjacentHTML("beforeend",
-      `<tr><td>${D.thai[ci]} <span class="note">${c}</span></td>`
+      `<tr><td>${D.thai[ci]}</td>`
       +`<td class="n">${nk}/${g.length}</td>`
       +`<td style="width:45%"><div class="bar"><i style="width:${p}%"></i></div></td></tr>`);
   });
@@ -360,14 +611,14 @@ function openPicker(cls){
     tiles+=`<div class="q ${on?"ok":""}" data-t="${k}" style="cursor:pointer">`
       +`<span class="tile" style="${tileStyle(cls,k)}"></span>`
       +(ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
-      +(on?`<div class="cap">✓ ใช้</div>`:"")+`</div>`;
+      +(on?`<div class="cap">✓ using this</div>`:"")+`</div>`;
   }
-  d.innerHTML=`<h3 style="margin:0 0 4px">${D.thai[ci]} <span class="note">${cls}</span></h3>`
-    +`<p class="note" style="margin:0 0 12px">แตะเพื่อเลือก/ไม่เลือก · ต้องเหลือไว้อย่างน้อย 1 ใบ `
-    +`<b style="color:var(--ink)">เลือกอยู่ ${sel[cls].length} ใบ</b></p>`
+  d.innerHTML=`<h3 style="margin:0 0 4px">${D.thai[ci]}</h3>`
+    +`<p class="note" style="margin:0 0 12px">Tap a photo to use it or drop it · at least one must stay `
+    +`<b style="color:var(--ink)">using ${sel[cls].length} right now</b></p>`
     +`<div class="qgrid">${tiles}</div>`
     +`<div class="row" style="justify-content:flex-end;margin-top:14px">`
-    +`<button data-close>ปิด</button></div>`;
+    +`<button data-close>Close</button></div>`;
   d.querySelectorAll("[data-t]").forEach(el=>el.onclick=()=>{
     const k=+el.dataset.t, cur=sel[cls];
     if(cur.includes(k)){ if(cur.length>1) sel[cls]=cur.filter(x=>x!==k); }
@@ -414,14 +665,16 @@ function allOf(wantIR){
     if(!got.length) none.push(D.thai[ci]); else sel[c]=got;
   });
   render();
-  const kind = wantIR ? "ภาพ IR" : "ภาพสี";
+  const kind = wantIR ? "night" : "daytime";
   note(none.length
-    ? `⚠ <b style="color:var(--ink)">${none.join(" และ ")}</b> ไม่มี${kind}ให้เลือกเลย `
-      +`— จึงยังใช้ภาพเดิมอยู่`
+    ? `⚠ There is no ${kind} photo of <b style="color:var(--ink)">${none.join(" or ")}</b> `
+      +`to offer, so it kept the one it had`
     : (wantIR
-       ? `ภาพตัวอย่างเป็น IR ทั้งหมดแล้ว — <b style="color:var(--ink)">ช่องนี้คือช่องที่ C ได้เปรียบ A</b> `
-         +`(วัดได้ +0.6 pp) ลองสลับโมเดลดู`
-       : `ภาพตัวอย่างเป็นภาพสีทั้งหมดแล้ว — ช่องนี้ <b style="color:var(--ink)">A ดีกว่า C</b> (−0.7 pp)`));
+       ? `Every example is now a night shot — <b style="color:var(--ink)">the one `
+         +`situation where C does better than A</b> (+0.6 points, measured). Switch models `
+         +`and watch.`
+       : `Every example is now a daytime shot — here <b style="color:var(--ink)">A does `
+         +`better than C</b> (0.7 points)`));
 }
 const allColour = () => allOf(false);
 const allIR     = () => allOf(true);
@@ -441,7 +694,8 @@ const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 // is stored per model, because a feature from model A means nothing to C.
 const LSKEY = "oneshot.custom.v1";
 let CUSTOM = {};                       // model -> {name: {f:[384 int8], t:dataURL}}
-let incMine = false;
+// There is no switch for these: an animal the visitor saved is one the model
+// answers with, and Remove in the dialog is how it leaves.
 
 function loadCustom(){
   try { CUSTOM = JSON.parse(localStorage.getItem(LSKEY) || "{}") || {}; }
@@ -480,21 +734,32 @@ function upnote(h){ document.getElementById("upstat").innerHTML = h; }
 
 async function session(m){
   if (SESS[m]) return SESS[m];
-  const file = (D.onnx || {})[m];
-  if (!file)
-    throw new Error(`โมเดล ${m} ยังไม่มีไฟล์สำหรับโหมดนี้ (มีเฉพาะ `
-                    + `${Object.keys(D.onnx || {}).join(", ") || "ไม่มีเลย"})`);
-  upnote(`กำลังโหลดโมเดล ${m} (~22 MB) ครั้งแรกครั้งเดียว ...`);
+  const files = (D.onnx || {})[m];
+  if (!files || !files.length)
+    throw new Error(`Model ${m} has no graph for this mode (available: `
+                    + `${Object.keys(D.onnx || {}).join(", ") || "none"})`);
+  upnote(`Loading model ${m} (~22 MB in ${files.length} parts), once only ...`);
   // An ABSOLUTE url, not "ort/". ORT loads its .mjs with a dynamic
   // import(), and a bare "ort/..." is read as a module specifier, not a
   // path, so the browser refuses it with "Failed to resolve module
   // specifier". Resolving against document.baseURI makes it a real url.
   ort.env.wasm.wasmPaths = new URL("ort/", document.baseURI).href;
   ort.env.wasm.numThreads = 1;          // no cross-origin isolation here
-  // Served as .txt because this host serves no .onnx extension; the
-  // bytes are identical and ORT is handed them as a Uint8Array, so the
-  // content type never matters.
-  const buf = new Uint8Array(await (await fetch(file)).arrayBuffer());
+  // Served as .txt in several parts: this host serves no .onnx extension,
+  // and the publishing client refuses one file of ~22 MB while small ones go
+  // through. ORT is handed a Uint8Array either way, so joining the parts
+  // reproduces the original graph byte for byte -- the features are the same
+  // ones the evaluation used. The parts are fetched in parallel and joined in
+  // order.
+  const bufs = await Promise.all(files.map(async (f, i) => {
+    const r = await fetch(f);
+    if (!r.ok) throw new Error(`Part ${i + 1} of ${files.length} failed to load (HTTP ${r.status})`);
+    return r.arrayBuffer();
+  }));
+  const total = bufs.reduce((n, b) => n + b.byteLength, 0);
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const b of bufs) { buf.set(new Uint8Array(b), off); off += b.byteLength; }
   SESS[m] = await ort.InferenceSession.create(buf,
                                               {executionProviders:["wasm"]});
   return SESS[m];
@@ -528,7 +793,7 @@ async function embed(file){
 async function addClass(name, files){
   const st = document.getElementById("mstat");
   try {
-    st.innerHTML = `กำลังอ่าน ${files.length} ภาพ ...`;
+    st.innerHTML = `Reading ${files.length} image(s) ...`;
     const acc = new Float32Array(D.dim);
     let thumb = null;
     for (const f of files){
@@ -543,8 +808,9 @@ async function addClass(name, files){
     CUSTOM[model] = CUSTOM[model] || {};
     CUSTOM[model][name] = {f: quant(acc), t: thumb, k: files.length};
     saveCustom();
-    st.innerHTML = `เพิ่ม <b style="color:var(--ink)">${name}</b> แล้ว `
-                 + `(จาก ${files.length} ภาพ, โมเดล ${model})`;
+    st.innerHTML = `Saved <b style="color:var(--ink)">${name}</b> `
+                 + `from ${files.length} photo(s) — it is in the example row now, `
+                 + `and the model can answer with it`;
     renderMine(); render();
   } catch (e) {
     st.innerHTML = `<b style="color:var(--bad)">${e.message}</b>`;
@@ -556,13 +822,28 @@ function renderMine(){
   const m = CUSTOM[model] || {};
   const names = Object.keys(m);
   el.innerHTML = names.length ? "" :
-    `<div class="note">ยังไม่มีคลาสของคุณสำหรับโมเดล ${model}</div>`;
+    `<div class="note">No classes of yours yet for model ${model}</div>`;
   for (const nm of names){
     const d = document.createElement("div");
     d.className = "sp";
-    d.innerHTML = `<img src="${m[nm].t}" style="width:100%;display:block">`
-      + `<div class="nm"><b>${nm}</b>${m[nm].k} ภาพ · แตะเพื่อลบ</div>`;
-    d.onclick = () => { delete CUSTOM[model][nm]; saveCustom(); renderMine(); render(); };
+    d.style.cursor = "default";
+    d.innerHTML = `<img src="${m[nm].t}" style="width:100%;aspect-ratio:4/3;`
+      + `object-fit:cover;display:block">`
+      + `<div class="nm"><b>${nm}</b>${m[nm].k} photo(s)</div>`;
+    // a button, because tapping the card to delete it loses work by accident
+    const bar = document.createElement("div");
+    bar.style.padding = "0 8px 8px";
+    const rm = document.createElement("button");
+    rm.textContent = "Remove";
+    rm.style.width = "100%";
+    rm.onclick = () => {
+      delete CUSTOM[model][nm];
+      saveCustom(); renderMine(); render();
+      document.getElementById("mstat").innerHTML =
+        `Removed <b style="color:var(--ink)">${nm}</b>`;
+    };
+    bar.appendChild(rm);
+    d.appendChild(bar);
     el.appendChild(d);
   }
 }
@@ -574,7 +855,7 @@ async function classifyUpload(file){
   let s;
   try { s = await session(model); }
   catch (e) { upnote(`<b style="color:var(--bad)">${e.message}</b>`); return; }
-  upnote("กำลังคำนวณ ...");
+  upnote("Computing ...");
   const t0 = performance.now();
   const out = await s.run({image: toTensor(img)});
   const v = Float32Array.from(out[Object.keys(out)[0]].data);
@@ -584,8 +865,8 @@ async function classifyUpload(file){
   const cs = active().concat(mine());
   const scored = cs.map(c => ({c, s: cosDot(v, protoOf(c), D.dim)}))
                    .sort((a, b) => b.s - a.s);
-  upnote(`เสร็จใน ${Math.round(performance.now() - t0)} ms · `
-         + `เทียบกับภาพตัวอย่างที่เลือกไว้ (${kLabel()}, โมเดล ${model})`);
+  upnote(`Done in ${Math.round(performance.now() - t0)} ms · `
+         + `compared against your chosen references (${kLabel()}, model ${model})`);
   const th = labelOf;
   document.getElementById("upres").innerHTML =
     `<div class="row" style="align-items:flex-start;gap:16px">`
@@ -613,18 +894,49 @@ fetch("data.json").then(r=>{
     for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i)<<24>>24;
     F[m]=a;
   }
+  const MODEL_DESC = {
+    "A":  ["straight off the shelf",
+           "Meta's DINO, trained on ordinary internet photos. It has never seen a wild "
+           + "animal or a camera trap. This is the one to beat."],
+    "C":  ["we showed it video",
+           "We took A and let it watch 758 clips of wild animals, without ever telling "
+           + "it which animal was which. This is our model."],
+    "A'": ["we showed it still frames",
+           "We took A and showed it single frames pulled from the very same clips. "
+           + "Same material, same budget \u2014 only the method is different."]
+  };
+  function modelNote(){
+    const d = MODEL_DESC[model];
+    const el = document.getElementById("mdesc");
+    if(el && d) el.innerHTML = `<b>${model}</b> · ${d[1]}`;
+  }
   const mb=document.getElementById("models");
   MODELS.forEach(m=>{
     const b=document.createElement("button");
-    b.textContent=m; b.className=m===model?"on":"";
-    b.onclick=()=>{model=m;[...mb.children].forEach(x=>x.className="");b.className="on";render();};
+    const d = MODEL_DESC[m];
+    b.textContent = d ? `${m} · ${d[0]}` : m;
+    b.className=m===model?"on":"";
+    b.onclick=()=>{model=m;[...mb.children].forEach(x=>x.className="");
+      b.className="on";modelNote();render();};
     mb.appendChild(b);
+  });
+  modelNote();
+  const pk=document.getElementById("picks");
+  D.classes.forEach((c,i)=>{
+    const b=document.createElement("button");
+    b.className="chip"; b.type="button"; b.dataset.c=c;
+    b.textContent=D.thai[i];
+    b.onclick=()=>{
+      if(dropped.has(c)) dropped.delete(c); else dropped.add(c);
+      note(""); render();
+    };
+    pk.appendChild(b);
   });
   const gb=document.getElementById("grp");
   GROUPS.filter(g=>g[0]==="all"||D.group.includes(g[0])).forEach(g=>{
     const b=document.createElement("button");
     b.textContent=g[1]; b.dataset.g=g[0]; b.title=g[2];
-    b.onclick=()=>{grp=g[0];note("");render();};
+    b.onclick=()=>{grp=g[0];dropped.clear();note("");render();};
     gb.appendChild(b);
   });
   const kb=document.getElementById("ks");
@@ -641,31 +953,51 @@ fetch("data.json").then(r=>{
   document.getElementById("tryown").onclick=()=>{
     document.getElementById("upres").innerHTML="";
     upnote(typeof ort === "undefined"
-      ? `<b style="color:var(--bad)">โหลด onnxruntime ไม่สำเร็จ</b> — โหมดนี้ใช้ไม่ได้`
-      : `โมเดลที่จะใช้: <b style="color:var(--ink)">${model}</b> `
-        + `(สลับได้ที่ปุ่มโมเดลด้านบนก่อนเลือกไฟล์)`);
+      ? `<b style="color:var(--bad)">onnxruntime failed to load</b> — this mode is unavailable`
+      : `Your photo will go through model <b style="color:var(--ink)">${model}</b> `
+        + `(change it with the buttons above before choosing a file)`);
     up.showModal();
   };
   document.getElementById("upclose").onclick=()=>up.close();
+  let upfilePick=null;
   document.getElementById("upfile").onchange=e=>{
-    if(e.target.files && e.target.files[0]) classifyUpload(e.target.files[0]);
+    upfilePick=(e.target.files && e.target.files[0]) || null;
+    document.getElementById("upres").innerHTML="";
+    upnote(upfilePick
+      ? `<b style="color:var(--ink)">${upfilePick.name}</b> chosen — press `
+        + `<b style="color:var(--ink)">Identify</b>`
+      : `No photo chosen yet`);
+  };
+  document.getElementById("upgo").onclick=()=>{
+    if(!upfilePick){ upnote(`<b style="color:var(--bad)">Choose a photo first</b>`); return; }
+    classifyUpload(upfilePick);
   };
   loadCustom();
   const mi=document.getElementById("mine");
   document.getElementById("myclass").onclick=()=>{
     document.getElementById("mstat").innerHTML = typeof ort === "undefined"
-      ? `<b style="color:var(--bad)">โหลด onnxruntime ไม่สำเร็จ</b> — โหมดนี้ใช้ไม่ได้`
-      : `โมเดลที่จะใช้: <b style="color:var(--ink)">${model}</b>`;
+      ? `<b style="color:var(--bad)">onnxruntime failed to load</b> — this mode is unavailable`
+      : `New animals will be stored for model <b style="color:var(--ink)">${model}</b>`;
     renderMine(); mi.showModal();
   };
   document.getElementById("mclose").onclick=()=>mi.close();
-  document.getElementById("minc").onchange=e=>{incMine=e.target.checked;render();};
+  let staged=[];
   document.getElementById("mfile").onchange=e=>{
+    staged=[...(e.target.files||[])];
+    document.getElementById("mstat").innerHTML = staged.length
+      ? `${staged.length} photo(s) chosen — press <b style="color:var(--ink)">Save</b>`
+      : `No photo chosen yet`;
+  };
+  document.getElementById("msave").onclick=()=>{
+    const st=document.getElementById("mstat");
     const nm=(document.getElementById("mname").value||"").trim();
-    if(!nm){ document.getElementById("mstat").innerHTML =
-      `<b style="color:var(--bad)">ใส่ชื่อคลาสก่อน</b>`; e.target.value=""; return; }
-    if(e.target.files && e.target.files.length) addClass(nm, [...e.target.files]);
-    e.target.value="";
+    if(!nm){ st.innerHTML=`<b style="color:var(--bad)">Give it a name first</b>`; return; }
+    if(!staged.length){ st.innerHTML=`<b style="color:var(--bad)">Choose at least one photo</b>`; return; }
+    addClass(nm, staged).then(()=>{
+      staged=[];
+      document.getElementById("mfile").value="";
+      document.getElementById("mname").value="";
+    });
   };
   document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{
     filt=b.dataset.f;
@@ -674,28 +1006,91 @@ fetch("data.json").then(r=>{
   });
   document.getElementById("about").onclick=()=>{
     const d=document.getElementById("dlg");
-    d.innerHTML=`<h3 style="margin-top:0">โมเดลที่เปรียบเทียบ</h3>
-      <p class="note">ทุกตัวเป็น ViT-S/16 ขนาดเท่ากัน ต่างกันแค่วิธีฝึก และ
-      <b style="color:var(--ink)">ไม่มีการเทรนตัวจำแนก</b> — ทายด้วยระยะ cosine ไปยังภาพตัวอย่างเท่านั้น</p>
+    d.innerHTML=`<h3 style="margin-top:0">The models compared</h3>
+      <p class="note">All three are the same ViT-S/16 and differ only in how they were
+      trained. <b style="color:var(--ink)">No classifier is trained</b>: a prediction is
+      the nearest reference by cosine distance.</p>
       <table><tbody>
-      <tr><td><b>A</b></td><td class="note">DINO ฝึกบน ImageNet (ภาพนิ่งทั่วไป) ไม่ได้ปรับอะไรเพิ่ม</td></tr>
-      <tr><td><b>C</b></td><td class="note">เอา A มาปรับต่อด้วย <b style="color:var(--ink)">วิดีโอสัตว์ป่า</b> ด้วยวิธี DoRA (ICLR 2024) โดยไม่ใช้ label</td></tr>
+      <tr><td><b>A</b></td><td class="note">DINO trained on ImageNet stills, left alone</td></tr>
+      <tr><td><b>C</b></td><td class="note">A, fine-tuned on <b style="color:var(--ink)">wildlife video</b> with DoRA (ICLR 2024), no labels</td></tr>
       </tbody></table>
-      <p class="note">คำถามวิจัย: การปรับด้วยวิดีโอช่วยให้จำแนกสัตว์จากกล้องดักถ่ายด้วยภาพตัวอย่างใบเดียวได้ดีขึ้นไหม</p>
-      <p class="note"><b style="color:var(--ink)">ทำไมถึงยังทายผิดเยอะ</b><br>
-      เราลองเอาภาพตัวอย่างจากชุดข้อมูลอื่น (ENA24 อเมริกาเหนือฝั่งตะวันออก สปีชีส์เดียวกัน)
-      มาใช้แทน — ความแม่น <b style="color:var(--ink)">ตก 10 จุด</b> · และลองครอปให้เหลือแต่ตัวสัตว์
-      — <b style="color:var(--ink)">ไม่ช่วยเลย</b><br>
-      แปลว่าโมเดลจับคู่ที่ <b style="color:var(--ink)">พื้นหลัง แสง และลายเซ็นของกล้อง</b>
-      พอ ๆ กับที่จับตัวสัตว์ · แผนที่ attention ยืนยัน: A, C, A′ มองที่เดียวกันหมด
-      และ fine-tune ไม่ได้ย้ายสายตาไปที่สัตว์เลย</p>
-      <div class="row" style="justify-content:flex-end"><button onclick="document.getElementById('dlg').close()">ปิด</button></div>`;
+      <p class="note">Research question: does fine-tuning on video improve one-shot species recognition on camera-trap images?</p>
+
+      <h4 style="margin:16px 0 6px">The data</h4>
+      <table><tbody>
+      <tr><td style="white-space:nowrap"><b>Training</b></td><td class="note">
+        <b style="color:var(--ink)">MammalNet</b> — YouTube clips containing animals,
+        <b style="color:var(--ink)">758 clips, about 11.8 hours</b>, 10 species ·
+        <b style="color:var(--ink)">no labels used</b> (self-supervised)</td></tr>
+      <tr><td style="white-space:nowrap"><b>On this page</b></td><td class="note">
+        model A opens at <b style="color:var(--ink)">18.9%</b> with 1 example and
+        <b style="color:var(--ink)">26.9%</b> with 5, against
+        <b style="color:var(--ink)">20.5% \u00b1 4.0</b> and <b style="color:var(--ink)">34.7%</b>
+        in the report, which averages 100 random draws from a larger pool. This page shows
+        one draw from 50 photos per species.</td></tr>
+      <tr><td style="white-space:nowrap"><b>Testing</b></td><td class="note">
+        <b style="color:var(--ink)">Caltech Camera Traps</b> — real camera-trap photos from
+        California, 11 species, <b style="color:var(--ink)">3,337 images</b> · this page uses
+        the <b style="color:var(--ink)">550</b> the report uses<br>
+        <b style="color:var(--ink)">Reference and query come from different cameras</b>,
+        otherwise the model can recognise the background instead</td></tr>
+      </tbody></table>
+
+      <h4 style="margin:16px 0 6px">How they were trained</h4>
+      <p class="note">
+      C and A′ both start from <b style="color:var(--ink)">the same weights, A</b>, and
+      continue on <b style="color:var(--ink)">the same clips and frames with the same
+      budget</b>. Only the method differs, which is what makes C vs A′ a one-factor
+      comparison.</p>
+      <table><tbody>
+      <tr><td class="note">Architecture</td><td class="n">ViT-S/16 (21M parameters)</td></tr>
+      <tr><td class="note">batch</td><td class="n">8</td></tr>
+      <tr><td class="note">Peak learning rate</td><td class="n">1.56e-5</td></tr>
+      <tr><td class="note">Optimizer steps</td><td class="n">~6,000</td></tr>
+      <tr><td class="note">Numeric precision</td><td class="n">fp16</td></tr>
+      <tr><td class="note">Damage control</td><td class="n">freeze blocks 0-8 · warm the head first (LP-FT) · grayscale 0.6</td></tr>
+      </tbody></table>
+      <p class="note">About 1.8 hours per configuration on a Colab L4</p>
+
+      <h4 style="margin:16px 0 6px">Nothing is trained at use time</h4>
+      <p class="note">
+      Registering a species = push its reference image through the model, keep the
+      384-number vector.<br>
+      Predicting = push the new image through, measure the angle (cosine) to each stored
+      vector, nearest wins.<br>
+      <b style="color:var(--ink)">No classifier, no gradients, nothing to train.</b>
+      Adding a twelfth species is adding one more vector, which you can try with
+      <b style="color:var(--ink)">Teach it a new animal</b>.</p>
+      <h4 style="margin:16px 0 6px">What the species buttons measure</h4>
+      <p class="note">Over 200 reference draws at 5 examples each, C minus A:
+      <b style="color:var(--ink)">+1.1</b> on the six species the video showed,
+      <b style="color:var(--ink)">+3.3</b> on the two it never showed, and
+      <b style="color:var(--bad)">\u22120.9</b> on the three it showed only a relative of.
+      The genus proxies are the only group that loses \u2014 but per class the pattern does
+      not follow the video at all: opossum (never filmed) and squirrel (113 clips) gain
+      most, while bobcat and fox, both filmed, lose. The gain is a shift in which
+      prototype wins, not knowledge about an animal.</p>
+      <p class="note"><b style="color:var(--ink)">Conditions of the query</b> \u2014 daylight
+      or infrared, animal near or far, which camera \u2014 give C
+      <b style="color:var(--ink)">no advantage</b> once species are held fixed. The
+      <b style="color:var(--ink)">reference</b> does: with infrared references C beats A by
+      0.6, with colour references it loses by 0.7. Video fine-tuning helps most where the
+      single reference carries the least information.</p>
+      <p class="note"><b style="color:var(--ink)">Why so many mistakes</b><br>
+      We swapped in references from a different dataset (ENA24, the eastern United States,
+      same species) and accuracy <b style="color:var(--ink)">fell by 10 points</b>. Cropping
+      the references down to the animal <b style="color:var(--ink)">bought nothing</b>.<br>
+      So the matching rests on <b style="color:var(--ink)">background, lighting and the
+      camera's signature</b> about as much as on the animal. The attention maps agree:
+      A, C and A′ look in the same places, and fine-tuning did not move their gaze onto
+      the animal.</p>
+      <div class="row" style="justify-content:flex-end"><button onclick="document.getElementById('dlg').close()">Close</button></div>`;
     d.showModal();
   };
   setK(1);
 }).catch(e=>{
   document.getElementById("accsub").innerHTML =
-    `<b style="color:var(--bad)">โหลดข้อมูลไม่สำเร็จ</b> (${e.message}) — ลองรีเฟรชหน้านี้`;
+    `<b style="color:var(--bad)">Could not load the data</b> (${e.message}) — try refreshing`;
 });
 </script>
 </body>

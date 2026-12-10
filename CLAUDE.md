@@ -82,7 +82,14 @@ Matched species (trimmed, segments >= 10 s), after removing false matches:
 | bobcat | 231 | 5.4 | genus lynx | keyword only "lynx" |
 | rabbit | 74 | 1.5 | genus lepus | hares only (relative) |
 | cat | 35 | 1.2 | genus felis | wild cats only, no house cat |
-| coyote, opossum, skunk | 0 | - | - | not in MammalNet |
+| coyote, opossum, skunk | 0 | - | - | not in MammalNet **by this filter** |
+
+**Careful with the coyote row.** This table is the *plan*, made from a keyword
+filter over the annotations. The bundle actually trained on (section 13) does
+carry **84 `coyote_proxy` clips, which are wolf**, so coyote belongs with
+rabbit and cat as a genus stand-in, not with opossum and skunk. Section 5's
+report groups say so since 10 Dec 2026; this row does not, and reading the
+groups off this table is how the mistake happened.
 
 False matches seen with loose keyword search (must exclude): prairie dog, raccoon dog, african wild dog,
 squirrel monkey (saimiri), flying fox (acerodon), clouded leopard (neofelis), pardofelis, foxhound.
@@ -151,8 +158,14 @@ Test-set rules:
   (bbox file on LILA, 35 MB), coverage unverified.
 - Day/night is confounded with species (opossum/raccoon/skunk mostly night, squirrel/dog mostly day);
   analyse day vs night on coyote, deer, rabbit, bobcat, cat.
-- Report also by group: seen in video (dog, deer, squirrel, fox, raccoon, bobcat), relative (rabbit, cat),
-  unseen (coyote, opossum, skunk).
+- Report also by group: seen in video (dog, deer, squirrel, fox, raccoon, bobcat),
+  relative (rabbit, cat, **coyote**), unseen (opossum, skunk).
+  **Corrected 10 Dec 2026.** coyote sat in `unseen` from the start, because section 4's
+  plan found 0 coyote clips in MammalNet. Art's bundle, which is what was actually
+  trained on, carries **84 `coyote_proxy` clips, and `coyote_proxy` is wolf** -- so
+  coyote is the *largest* genus stand-in of the three (rabbit 14 hare clips, cat 3
+  wild-cat clips), not an absent species. Read the groups off
+  `mammalnet_segments/segments.csv`, never off section 4.
 
 Datasets considered and rejected: Snapshot Kruger (only 3 species >= 100 sequences: impala, elephant, zebra);
 non-camera-trap LILA sets (re-ID, aerial, fish) do not fit the task.
@@ -389,7 +402,8 @@ Recommended fine-tuning config:
 - **Source files in this repo are CRLF.** A patch script that searches for a
   multi-line block must read with `newline=""` and convert its own search
   strings, or `str.count()` returns 0 and the edit looks like a missing anchor
-  rather than a line-ending mismatch. (`sed | cat -A` does not show the ``
+  rather than a line-ending mismatch. (`sed | cat -A` does not show the `
+`
   here, so it is no help in spotting this.)
 - The generator for `notebooks/finetune_colab.ipynb` split each cell's text on
   newlines without keeping them, so every `source` entry was a bare line.
@@ -2190,9 +2204,14 @@ difference. C_ep1 - A, by slice:
 | group=seen | 1800 | 18.5 | 19.1 | +0.61 | 1.29 | 70% |
 | size=far & group=seen | 240 | 19.4 | 20.3 | +0.92 | 1.85 | 66% |
 | ALL | 3300 | 19.1 | 19.4 | +0.23 | 0.77 | 58% |
-| group=unseen | 900 | 27.1 | 27.2 | +0.13 | 1.96 | 48% |
+| group=unseen | **600** | **30.2** | **30.8** | **+0.54** | 2.74 | 50% |
 | **modality=ir** | **2046** | 18.0 | 18.0 | **-0.05** | 0.89 | 45% |
-| **group=relative** | **600** | 9.1 | 8.4 | **-0.73** | 1.58 | **20%** |
+| **group=relative** | **900** | **13.0** | **12.3** | **-0.72** | 1.39 | **25%** |
+
+The two group rows were **re-measured on 10 Dec 2026** after coyote was moved
+from `unseen` to `relative`: the clip bundle carries 84 `coyote_proxy` clips,
+which are wolf (see section 5). `seen`, `colour`, `ir` and every per-class row
+are untouched by that move.
 
 **Two orderings, both predicted by what C was trained on.**
 
@@ -2200,13 +2219,43 @@ difference. C_ep1 - A, by slice:
   improved on the 38% of queries that look like its training data and gained
   **nothing** on the 62% that are infrared. The gain is not spread over the
   test set; it is confined to the matching modality.
-- **seen +0.61 > unseen +0.13 > relative -0.73.** The video contained dog,
-  deer, squirrel, fox, raccoon and bobcat. A saw none of them, so A's split is
-  pure class difficulty and any change is the treatment effect. The effect is
-  ordered by how much video the species got -- and **the proxy species are
-  C's worst slice**: `relative` is rabbit and cat, which MammalNet supplies
-  only as hare and wild cats, and genus-level stand-ins made it worse, not
-  better.
+- **seen +0.61, unseen +0.54, relative -0.72.** A saw no video at all, so
+  A's split between the groups is pure class difficulty and any change is the
+  treatment effect. **It is not a gradient in how much video a species got.**
+  C gains about equally on the six species the video contained and on the two
+  it never showed, and loses on the three it saw only a genus stand-in for --
+  rabbit as hare, cat as wild cats, coyote as wolf. `relative` is **the only
+  group C loses on**, which is a sharper claim than the graded one this file
+  made before the 10 Dec regrouping: the damage is specific to the near-miss
+  label, not proportional to exposure.
+  Caveat to state: `unseen` is now two classes pulling opposite ways
+  (opossum +2.4, skunk -1.3), so its +0.54 at 50% of draws is the least
+  robust number in the table.
+
+**And at k=5 the group framing breaks down altogether, which is worth saying
+plainly rather than quoting the group means.** Measured 10 Dec 2026, per class,
+paired on the same 200 draws:
+
+| up | | down | |
+|---|---|---|---|
+| opossum (unseen) | **+6.81, 94%** | rabbit (proxy) | **-1.68, 10%** |
+| squirrel (seen) | **+5.62, 95%** | bobcat (seen) | **-1.27, 14%** |
+| deer (seen) | **+3.10, 84%** | fox (seen) | -1.17, 26% |
+| | | cat (proxy) | **-0.48, 6%** |
+
+dog, raccoon, skunk and coyote are flat (30-44% of draws). So `unseen` +3.26
+**is opossum by itself**, and `seen` +1.05 is squirrel and deer while fox and
+bobcat lose. **Whether the video contained a species does not predict whether
+C gains on it**, and neither does modality or size -- squirrel is 1.3% IR with
+tiny animals, deer is the largest-animal class, opossum is 98.7% IR, and all
+three gain.
+
+What survives: **no proxy class gains**, and the two whose only footage was a
+different species -- rabbit (14 hare clips) and cat (3 wild-cat clips) -- lose
+in 90% and 94% of draws, while coyote with its 84 wolf clips is flat. Inside
+the proxy group the damage tracks how little real footage there was. Quote
+that, and the robust whole-set number (**+0.92 pp, 94% of draws at k=5**), not
+the seen-versus-unseen contrast.
 
 Together: **C is strongest on colour images of species that were in the
 video**, +1.18 pp on 852 queries in 76% of draws, and that single slice
@@ -2267,7 +2316,13 @@ All ten LP-FT checkpoints scored on the real metric. The proxy had said they
 get monotonically worse, so they had never been scored; the proxy's sign was
 wrong, so they had to be.
 
-| ckpt | steps | k=1 | k=5 | seen | relative | unseen | colour | ir | near | far |
+**The `relative` and `unseen` columns below predate the 10 Dec regrouping**
+and still count coyote as unseen. Every other column, and both headline
+columns, are unaffected. Only ep1 has been re-measured (weights for the other
+nine are on Drive, not here): at k=1 it reads `relative` **12.3** (was 8.4)
+and `unseen` **30.8** (was 27.2), against A's **13.0** and **30.3**.
+
+| ckpt | steps | k=1 | k=5 | seen | relative* | unseen* | colour | ir | near | far |
 |---|---|---|---|---|---|---|---|---|---|---|
 | **A** | -- | 19.1 | 24.4 | 18.5 | 9.1 | 27.1 | 20.9 | 18.0 | 20.6 | 19.0 |
 | C_ep0 | 300 | 19.2 | 24.7 | 18.6 | 8.9 | 27.2 | 21.1 | 18.0 | 20.6 | 19.1 |
@@ -2293,6 +2348,7 @@ the per-slice columns peaks where the total does:
 | **unseen** | falls monotonically from +0.1 | **-1.4** |
 | **infrared** (62% of queries) | falls monotonically from 0.0 | **-1.0** |
 | **relative** (hare for rabbit, wild cat for cat) | falls monotonically from -0.2 | **-2.0, the worst** |
+| *(both rows above are pre-regrouping: coyote is counted in `unseen`)* | | |
 | **near** | falls monotonically | **-1.2** |
 | far | rises then holds | +0.4 |
 
@@ -2305,7 +2361,15 @@ falls to -0.4.
 
 That is **specialisation**, stated as a measurement rather than an
 interpretation: 6 species of video bought +0.7 pp on those species and cost
-2.0 pp on the two the video only approximated by genus.
+about 2 pp on the ones the video only approximated by genus.
+
+**The regrouping does not disturb that trend, and the recorded per-class
+numbers show why.** coyote's own paired difference at k=5 falls monotonically
+across the run -- -2.06, -3.00, -3.77, -4.54, -4.85, -5.00, -5.06, -5.08 at
+ep2..ep9 -- so moving it into `relative` keeps that group both the worst and
+monotone, while `unseen`, which loses its most negative member and is left
+with opossum and skunk, becomes less negative. Re-running the nine remaining
+checkpoints would sharpen the gap between the two groups, not close it.
 
 **The genus proxies did the most damage of anything measured here.** MammalNet
 has no cottontail and no house cat, so `rabbit` was trained on hare and `cat`

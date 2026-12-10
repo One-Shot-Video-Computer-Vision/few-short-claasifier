@@ -16,12 +16,18 @@ from typing import Mapping, Sequence
 import numpy as np
 
 # Overlap between the camera-trap test classes and the MammalNet fine-tuning
-# video, from CLAUDE.md section 5.
+# video, read off the clip bundle actually trained on (segments.csv), not the
+# plan in CLAUDE.md section 4 that predated it.
+#
+# coyote belongs in "relative", not "unseen": the bundle carries 84 clips of
+# coyote_proxy, which is wolf. It is in fact the largest genus stand-in of the
+# three -- rabbit has 14 (hare) and cat 3 (wild cats) -- and counting it as
+# unseen put the biggest proxy class in the wrong group. Corrected 10 Dec 2026.
 SPECIES_GROUP = {
     "dog": "seen", "deer": "seen", "squirrel": "seen",
     "fox": "seen", "raccoon": "seen", "bobcat": "seen",
-    "rabbit": "relative", "cat": "relative",
-    "coyote": "unseen", "opossum": "unseen", "skunk": "unseen",
+    "rabbit": "relative", "cat": "relative", "coyote": "relative",
+    "opossum": "unseen", "skunk": "unseen",
 }
 
 

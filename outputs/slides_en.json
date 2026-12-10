@@ -1,0 +1,1156 @@
+{
+ "page": {
+  "w_mm": 330.0,
+  "h_mm": 185.60000000000002
+ },
+ "colors": {
+  "BG": "0F1115",
+  "PANEL": "171A21",
+  "LINE": "2B313D",
+  "INK": "E8ECF3",
+  "DIM": "98A2B3",
+  "ACC": "7AA2F7",
+  "OK": "3DDC97",
+  "BAD": "FF6B6B"
+ },
+ "slides": [
+  {
+   "title": null,
+   "kicker": null,
+   "el": [
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 133.60000000000002,
+     "s": "One-Shot Wildlife Recognition",
+     "size": 34,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 118.60000000000001,
+     "s": "from Camera-Trap Images",
+     "size": 34,
+     "color": "7AA2F7",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 100.60000000000002,
+     "s": "Fine-tuning DoRA, a video self-supervised ViT (ICLR 2024), on unlabelled wildlife video",
+     "size": 14,
+     "color": "98A2B3",
+     "bold": false,
+     "right": false
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 30.0,
+     "s": "Capstone Project",
+     "size": 12,
+     "color": "98A2B3",
+     "bold": false,
+     "right": false
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 22.0,
+     "s": "December 2026",
+     "size": 12,
+     "color": "98A2B3",
+     "bold": false,
+     "right": false
+    }
+   ]
+  },
+  {
+   "title": "Research question",
+   "kicker": "02",
+   "el": [
+    {
+     "t": "bullets",
+     "y": 140.60000000000002,
+     "x": 20.0,
+     "size": 15,
+     "lead": 10,
+     "rows": [
+      "**Does fine-tuning a backbone on unlabelled wildlife video**",
+      "improve one-shot species classification on camera-trap images?",
+      "",
+      "Under domain shift: different cameras, day vs night (infrared), animal near vs far"
+     ],
+     "lines": 3,
+     "height_mm": 34.49999999999997
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 100.10000000000005,
+     "s": "The question splits in two, and the two halves do not have the same answer",
+     "size": 13,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "table",
+     "y": 90.10000000000005,
+     "cols": [
+      "",
+      "asks",
+      "one-factor comparison?"
+     ],
+     "rows": [
+      [
+       "C vs A",
+       "does video fine-tuning help at all",
+       "no - data, method, head and budget all move"
+      ],
+      [
+       "C vs A'",
+       "is the video method better than the image method",
+       "yes - only the method differs"
+      ]
+     ],
+     "widths": [
+      30.0,
+      110.0,
+      135.0
+     ],
+     "hi": [
+      1
+     ]
+    },
+    {
+     "t": "note",
+     "s": "one-shot = register one image per species, classify by cosine distance - no classifier is trained anywhere in the project",
+     "size": 11.5
+    }
+   ]
+  },
+  {
+   "title": "Models compared",
+   "kicker": "03",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "",
+      "what it is",
+      "fine-tuned on",
+      "role"
+     ],
+     "rows": [
+      [
+       "A",
+       "DINO ImageNet ViT-S/16",
+       "nothing",
+       "baseline"
+      ],
+      [
+       "C",
+       "DoRA (video method)",
+       "MammalNet clips",
+       "our model"
+      ],
+      [
+       "A'",
+       "DINO (image method)",
+       "frames from the same clips",
+       "comparison"
+      ]
+     ],
+     "widths": [
+      22.0,
+      80.0,
+      90.0,
+      70.0
+     ],
+     "hi": [
+      1
+     ]
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 98.60000000000004,
+     "s": "All three start from the same weights (A), see the same data, get the same budget",
+     "size": 14,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 89.60000000000004,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 8.5,
+     "rows": [
+      "batch 8 - peak lr 1.5625e-5 - about 6,000 steps - fp16 - the same random 65,536-dim head",
+      "Only the objective and the time dimension differ, which is what makes C vs A' a one-factor comparison"
+     ],
+     "lines": 2,
+     "height_mm": 17.000000000000004
+    },
+    {
+     "t": "note",
+     "s": "Model B, the published DoRA checkpoint, could not be used: all four release links return HTTP 404",
+     "size": 11.5
+    }
+   ]
+  },
+  {
+   "title": "Data",
+   "kicker": "04",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "",
+      "dataset",
+      "size",
+      "note"
+     ],
+     "rows": [
+      [
+       "train",
+       "MammalNet (YouTube clips)",
+       "758 clips, 11.8 h, 10 classes",
+       "no labels used"
+      ],
+      [
+       "test",
+       "Caltech Camera Traps",
+       "11 species, 3,337 images",
+       "reference and query from different cameras"
+      ]
+     ],
+     "widths": [
+      22.0,
+      78.0,
+      85.0,
+      85.0
+     ],
+     "hi": []
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 105.60000000000002,
+     "s": "The mismatch between these two sets explains every result that follows",
+     "size": 14,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "table",
+     "y": 94.60000000000002,
+     "cols": [
+      "",
+      "training video",
+      "test images"
+     ],
+     "rows": [
+      [
+       "animal size",
+       "fills the frame",
+       "median 3.1% of the frame"
+      ],
+      [
+       "colour",
+       "colour footage",
+       "62% infrared greyscale"
+      ],
+      [
+       "camera",
+       "moving, following the animal",
+       "static, animal small and far in clutter"
+      ],
+      [
+       "species",
+       "10 classes",
+       "11 classes - only 6 overlap"
+      ]
+     ],
+     "widths": [
+      42.0,
+      111.99999999999999,
+      116.0
+     ],
+     "hi": []
+    }
+   ]
+  },
+  {
+   "title": "Method",
+   "kicker": "05",
+   "el": [
+    {
+     "t": "bullets",
+     "y": 140.60000000000002,
+     "x": 20.0,
+     "size": 14,
+     "lead": 10,
+     "rows": [
+      "**1. Fine-tune the backbone on video, once** - self-supervised, no labels",
+      "**2. Register** - one reference image per species -> a 384-dim vector = its prototype",
+      "**3. Predict** - new image -> vector -> cosine against every prototype -> nearest wins",
+      "**4. Evaluate** - redraw the reference images 100-200 times, report mean and standard deviation",
+      "",
+      "No classifier, no gradients at inference. Adding a twelfth species means adding one more vector."
+     ],
+     "lines": 5,
+     "height_mm": 54.499999999999964
+    },
+    {
+     "t": "note",
+     "s": "Redrawing the references is not a formality: accuracy swings between 7% and 27% on the choice of a single image",
+     "size": 11.5
+    }
+   ]
+  },
+  {
+   "title": "What DoRA does that DINO does not",
+   "kicker": "06",
+   "el": [
+    {
+     "t": "bullets",
+     "y": 140.60000000000002,
+     "x": 20.0,
+     "size": 13.5,
+     "lead": 9.5,
+     "rows": [
+      "Both are **self-supervised distillation**: a student is trained to match a teacher that is an EMA of itself. No labels anywhere.",
+      "DINO shows the student **two crops of one image**.",
+      "DoRA shows it **8 frames, 1 per second**, and before that it **finds the objects**: the [CLS] attention of 3 heads, separated with Sinkhorn-Knopp, then **tracked across the 8 frames**.",
+      "Each tracked object becomes one **masked global view**, so the student sees 3 masked globals + 6 local crops.",
+      "",
+      "That is the whole claim under test: an objective that has to follow an animal through time should learn what the animal is."
+     ],
+     "lines": 6,
+     "height_mm": 57.175000000000026
+    },
+    {
+     "t": "big",
+     "x": 20.0,
+     "y": 73.425,
+     "value": "7,128",
+     "label": "tokens per sample, DoRA",
+     "color": "E8ECF3"
+    },
+    {
+     "t": "big",
+     "x": 95.0,
+     "y": 73.425,
+     "value": "694",
+     "label": "tokens per sample, DINO",
+     "color": "98A2B3"
+    },
+    {
+     "t": "big",
+     "x": 165.0,
+     "y": 73.425,
+     "value": "10x",
+     "label": "cost per optimiser step",
+     "color": "FF6B6B"
+    },
+    {
+     "t": "note",
+     "s": "The attention matrix is built by hand and returned, because the tracker needs it - so every one of the 12 blocks keeps its full N x N attention for the backward pass",
+     "size": 11.5
+    }
+   ]
+  },
+  {
+   "title": "The run",
+   "kicker": "07",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "",
+      "model C (DoRA)",
+      "model A' (DINO)"
+     ],
+     "rows": [
+      [
+       "GPU",
+       "Colab L4, 22 GiB",
+       "same"
+      ],
+      [
+       "batch",
+       "8",
+       "8 - matched on purpose"
+      ],
+      [
+       "peak memory",
+       "15.7 GiB",
+       "2.5 GiB"
+      ],
+      [
+       "seconds / step",
+       "1.59",
+       "0.158"
+      ],
+      [
+       "optimiser steps",
+       "6,000",
+       "5,885 (98%)"
+      ],
+      [
+       "wall clock",
+       "2.7 h",
+       "13.5 min"
+      ],
+      [
+       "peak learning rate",
+       "1.5625e-5",
+       "1.5625e-5"
+      ]
+     ],
+     "widths": [
+      60.0,
+      80.0,
+      80.0
+     ],
+     "hi": [
+      1,
+      4,
+      6
+     ]
+    },
+    {
+     "t": "bullets",
+     "y": 58.600000000000016,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 8.5,
+     "rows": [
+      "**Matched on steps and batch, not on pixels.** Those are what the optimiser and the lr schedule see; per step DoRA still sees ~8x more frame views, which is a limitation we state.",
+      "**The printed lr is not the real one.** Both trainers apply DINO's linear scaling rule, lr x batch / 256, so lr: 0.0005 in the log is **1.5625e-5** in fact - 6-16x below the paper's."
+     ],
+     "lines": 4,
+     "height_mm": 26.999999999999993
+    }
+   ]
+  },
+  {
+   "title": "Training, and the three interventions it needed",
+   "kicker": "08",
+   "el": [
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 140.60000000000002,
+     "s": "Fine-tuning the obvious way made the model 14.5 pp WORSE than not fine-tuning at all",
+     "size": 14,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "table",
+     "y": 128.60000000000002,
+     "cols": [
+      "intervention",
+      "what it fixes",
+      "recovers"
+     ],
+     "rows": [
+      [
+       "freeze blocks 0-8",
+       "early layers being overwritten",
+       "+9.3 pp"
+      ],
+      [
+       "LP-FT (warm the head first)",
+       "the 65,536-dim head starts random",
+       "+2.2 pp"
+      ],
+      [
+       "grayscale 0.6",
+       "training sees colour 80% of the time, the test set is 62% infrared",
+       "+2.2 pp"
+      ]
+     ],
+     "widths": [
+      70.0,
+      145.0,
+      45.0
+     ],
+     "hi": [
+      0,
+      1,
+      2
+     ]
+    },
+    {
+     "t": "bullets",
+     "y": 84.60000000000002,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 8.5,
+     "rows": [
+      "Together they account for 79% of the damage - not 'fine-tuning failed' but 'here is what fails, and in what proportion'",
+      "Each was read out of the source code first and measured second, not found by trying settings at random"
+     ],
+     "lines": 2,
+     "height_mm": 17.000000000000004
+    }
+   ]
+  },
+  {
+   "title": "Why the obvious run failed: measured, not guessed",
+   "kicker": "09",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "checkpoint",
+      "train loss",
+      "effective rank",
+      "mean cosine",
+      "k-NN macro"
+     ],
+     "rows": [
+      [
+       "A (no fine-tuning)",
+       "-",
+       "28.9",
+       "0.344",
+       "33.6%"
+      ],
+      [
+       "epoch 0",
+       "11.78",
+       "26.8",
+       "0.386",
+       "32.1%"
+      ],
+      [
+       "epoch 3",
+       "10.86",
+       "13.4",
+       "0.566",
+       "27.8%"
+      ],
+      [
+       "epoch 6",
+       "3.73",
+       "11.4",
+       "0.590",
+       "19.1%"
+      ],
+      [
+       "epoch 19 (last)",
+       "1.39",
+       "12.7",
+       "0.525",
+       "26.1%"
+      ]
+     ],
+     "widths": [
+      58.0,
+      42.0,
+      48.0,
+      42.0,
+      42.0
+     ],
+     "hi": [
+      0,
+      3
+     ]
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 74.60000000000002,
+     "s": "It solved its pretext task perfectly and the solution did not transfer",
+     "size": 15,
+     "color": "FF6B6B",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 62.60000000000003,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 8.5,
+     "rows": [
+      "The loss fell **88%** against ln(65536) = 11.09 for a uniform guess, while the representation lost **61% of its usable dimensions**",
+      "**Partial collapse, not collapse**: full collapse would read rank ~1 and chance accuracy",
+      "The recovery after epoch 6 is **not** the dimensions coming back - rank moves 11.4 to 12.7 while accuracy gains 7 pp. The surviving subspace is reorganised, not regrown.",
+      "**So neither rank nor mean cosine measures usefulness.** Five times in this project they moved the wrong way; only the k-NN macro tracked it every time."
+     ],
+     "lines": 6,
+     "height_mm": 44.0
+    }
+   ]
+  },
+  {
+   "title": "Main result",
+   "kicker": "10",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "",
+      "k=1",
+      "k=5",
+      "k=10"
+     ],
+     "rows": [
+      [
+       "A   (no fine-tuning)",
+       "20.5",
+       "34.7",
+       "38.1"
+      ],
+      [
+       "C   (video method)",
+       "20.6",
+       "35.2",
+       "38.3"
+      ],
+      [
+       "A'  (image method)",
+       "20.0",
+       "34.3",
+       "37.8"
+      ]
+     ],
+     "widths": [
+      70.0,
+      45.0,
+      45.0,
+      45.0
+     ],
+     "hi": [
+      1
+     ]
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 94.60000000000004,
+     "s": "11 classes, 550 queries, 100 shared episodes - chance is 9.1%",
+     "size": 11.5,
+     "color": "98A2B3",
+     "bold": false,
+     "right": false
+    },
+    {
+     "t": "big",
+     "x": 20.0,
+     "y": 78.60000000000004,
+     "value": "6 / 6",
+     "label": "cells where C beats or ties A",
+     "color": "3DDC97"
+    },
+    {
+     "t": "big",
+     "x": 115.00000000000001,
+     "y": 78.60000000000004,
+     "value": "6 / 6",
+     "label": "cells where A' loses to A",
+     "color": "FF6B6B"
+    },
+    {
+     "t": "big",
+     "x": 214.99999999999997,
+     "y": 78.60000000000004,
+     "value": "<= 0.5 pp",
+     "label": "largest gap in any single cell",
+     "color": "98A2B3"
+    },
+    {
+     "t": "note",
+     "s": "No cell is larger than the 3-4 pp spread, so no cell stands on its own - but the sign never flips across 3 values of k and 2 normalisations, on the same episodes",
+     "size": 11.5
+    }
+   ]
+  },
+  {
+   "title": "The answer has two parts, and both must be reported",
+   "kicker": "11",
+   "el": [
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 136.60000000000002,
+     "s": "1 - Does video fine-tuning help?",
+     "size": 16,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "text",
+     "x": 26.0,
+     "y": 126.60000000000004,
+     "s": "Barely. About half a point, inside the spread of every cell.",
+     "size": 14,
+     "color": "98A2B3",
+     "bold": false,
+     "right": false
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 110.60000000000002,
+     "s": "2 - Is the video method better than the image method?",
+     "size": 16,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "text",
+     "x": 26.0,
+     "y": 100.60000000000004,
+     "s": "Consistently yes. C beats A in all 6 cells while A' loses in all 6.",
+     "size": 14,
+     "color": "3DDC97",
+     "bold": false,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 82.60000000000004,
+     "x": 20.0,
+     "size": 13,
+     "lead": 9,
+     "rows": [
+      "Reporting only the first hides that the alternative is worse",
+      "Reporting only the second claims a win on a task where nothing clearly beats doing nothing"
+     ],
+     "lines": 2,
+     "height_mm": 17.999999999999996
+    }
+   ]
+  },
+  {
+   "title": "What fine-tuning actually does: it specialises",
+   "kicker": "12",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "slice of the test set",
+      "trend over 3,000 steps",
+      "at the end"
+     ],
+     "rows": [
+      [
+       "species present in the video",
+       "rises, then holds",
+       "+0.5, never below A"
+      ],
+      [
+       "colour images",
+       "rises, then holds",
+       "+0.5, never below A"
+      ],
+      [
+       "species absent from the video",
+       "falls throughout",
+       "-1.4"
+      ],
+      [
+       "infrared images (62% of queries)",
+       "falls throughout",
+       "-1.0"
+      ],
+      [
+       "species present only by genus",
+       "falls throughout",
+       "-2.0, the worst"
+      ]
+     ],
+     "widths": [
+      86.0,
+      102.0,
+      82.0
+     ],
+     "hi": [
+      0,
+      1,
+      4
+     ]
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 78.60000000000002,
+     "s": "No slice peaks where the overall number peaks",
+     "size": 14,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 69.60000000000002,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 8.5,
+     "rows": [
+      "The total peaks at 600-900 steps because that is where the gain stops outrunning the loss",
+      "Not because the model stops learning - so training longer is not the fix"
+     ],
+     "lines": 2,
+     "height_mm": 17.000000000000004
+    }
+   ]
+  },
+  {
+   "title": "Finding: a near-miss label is worse than no label",
+   "kicker": "13",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "class",
+      "video footage of it",
+      "k=5 vs A",
+      "draws won"
+     ],
+     "rows": [
+      [
+       "opossum",
+       "none",
+       "+6.8",
+       "94%"
+      ],
+      [
+       "squirrel",
+       "113 clips",
+       "+5.6",
+       "95%"
+      ],
+      [
+       "deer",
+       "111 clips",
+       "+3.1",
+       "84%"
+      ],
+      [
+       "dog, raccoon, skunk, coyote",
+       "131 / 49 / none / 84 wolf",
+       "flat",
+       "30-44%"
+      ],
+      [
+       "fox",
+       "83 clips",
+       "-1.2",
+       "26%"
+      ],
+      [
+       "bobcat",
+       "69 clips",
+       "-1.3",
+       "14%"
+      ],
+      [
+       "cat",
+       "3 clips, and they are wild cats",
+       "-0.5",
+       "6%"
+      ],
+      [
+       "rabbit",
+       "14 clips, and they are hares",
+       "-1.7",
+       "10%"
+      ]
+     ],
+     "widths": [
+      62.00000000000001,
+      98.0,
+      30.0,
+      27.999999999999996
+     ],
+     "hi": [
+      0,
+      6,
+      7
+     ]
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 46.600000000000016,
+     "s": "Whether the video contained a species does NOT predict whether the model improves on it",
+     "size": 14,
+     "color": "FF6B6B",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 34.60000000000002,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 8.5,
+     "rows": [
+      "**No genus proxy gains.** The two whose only footage was a different species - rabbit as hare, cat as wild cats - lose in 90% and 94% of draws",
+      "coyote, the proxy with 84 clips, is flat: inside that group the damage tracks how little real footage there was",
+      "The group means hide this. Reporting only seen/proxy/unseen would have claimed a gradient that the per-class numbers do not support",
+      "On the two-class subset the model still beats a coin flip by only 1.7 pp"
+     ],
+     "lines": 5,
+     "height_mm": 39.0
+    }
+   ]
+  },
+  {
+   "title": "Finding: the features describe the camera as much as the animal",
+   "kicker": "14",
+   "el": [
+    {
+     "t": "table",
+     "y": 140.60000000000002,
+     "cols": [
+      "experiment",
+      "result"
+     ],
+     "rows": [
+      [
+       "references taken from a different dataset (ENA24, same species)",
+       "-10 pp at k=5"
+      ],
+      [
+       "references cropped to the animal using bounding boxes",
+       "no gain at all"
+      ],
+      [
+       "attention maps of A, C and A' compared",
+       "all three look in the same places"
+      ],
+      [
+       "across-camera stability after fine-tuning",
+       "no better, at any of 10 checkpoints"
+      ]
+     ],
+     "widths": [
+      180.0,
+      90.0
+     ],
+     "hi": [
+      0,
+      1
+     ]
+    },
+    {
+     "t": "bullets",
+     "y": 81.60000000000002,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 9,
+     "rows": [
+      "**If matching were about the animal, a clean close-up would be an ideal reference - and it is not**",
+      "Cropping removes background, lighting and camera signature, which is what the matching is actually using",
+      "DoRA is designed to address exactly this, by masking the discovered object, and measurably does not"
+     ],
+     "lines": 3,
+     "height_mm": 26.999999999999993
+    }
+   ]
+  },
+  {
+   "title": "Strengths and weaknesses",
+   "kicker": "15",
+   "el": [
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 140.60000000000002,
+     "s": "Strengths",
+     "size": 15,
+     "color": "3DDC97",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 130.60000000000002,
+     "x": 24.0,
+     "size": 11.5,
+     "lead": 7.6,
+     "rows": [
+      "Beats the image method on identical data, init and budget",
+      "Reproduces DoRA's central claim in a domain the paper never tested",
+      "Helps most where the reference carries least information (infrared references)",
+      "79% of the degradation is attributed, not just reported",
+      "The interventions also cut memory 62% and time 35%"
+     ],
+     "lines": 5,
+     "height_mm": 37.99999999999998
+    },
+    {
+     "t": "text",
+     "x": 173.0,
+     "y": 140.60000000000002,
+     "s": "Weaknesses",
+     "size": 15,
+     "color": "FF6B6B",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 130.60000000000002,
+     "x": 177.0,
+     "size": 11.5,
+     "lead": 7.6,
+     "rows": [
+      "The gain is tiny: at most 0.5 pp in any cell",
+      "No environment favours it once species are controlled",
+      "Genus-proxy species get 2.0 pp worse",
+      "DoRA's object-discovery mechanism does not deliver what it claims",
+      "Training longer does not help",
+      "One run each, no seed repeats"
+     ],
+     "lines": 6,
+     "height_mm": 45.59999999999997
+    }
+   ]
+  },
+  {
+   "title": "Lessons about method",
+   "kicker": "16",
+   "el": [
+    {
+     "t": "bullets",
+     "y": 140.60000000000002,
+     "x": 20.0,
+     "size": 12.5,
+     "lead": 7.4,
+     "rows": [
+      "**The k-NN proxy gave the wrong sign** - it said every checkpoint was worse than A; on the real metric C wins. Usable for picking a checkpoint, not for deciding whether fine-tuning helped",
+      "",
+      "**Effective rank and mean cosine do not measure usefulness** - they contradicted accuracy five separate times",
+      "",
+      "**Training loss misleads across methods** - A' reached a lower loss with features 9 pp worse",
+      "",
+      "**Every axis of this test set is confounded with species** - an apparent +0.70 pp lighting effect fell to 0.05 pp once species were held fixed: 93% of it was an artefact",
+      "",
+      "**Write predictions down before measuring** - three of our five were wrong, and we would not have noticed otherwise"
+     ],
+     "lines": 7,
+     "height_mm": 60.32000000000004
+    }
+   ]
+  },
+  {
+   "title": "Limitations and future work",
+   "kicker": "17",
+   "el": [
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 140.60000000000002,
+     "s": "Limitations",
+     "size": 15,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 130.60000000000002,
+     "x": 24.0,
+     "size": 12,
+     "lead": 8,
+     "rows": [
+      "No seed repeats anywhere - every number comes from a single run",
+      "No control trained on non-animal video, so 'animal video' cannot be separated from 'video at all'",
+      "Model B is unobtainable (404), so we cannot say whether this improves on the published DoRA",
+      "Matched on optimizer steps, not pixels - per step the video method sees roughly 8x more frame views",
+      "758 clips is about 900x smaller than the recipe was designed for"
+     ],
+     "lines": 5,
+     "height_mm": 40.00000000000003
+    },
+    {
+     "t": "text",
+     "x": 20.0,
+     "y": 84.60000000000001,
+     "s": "Future work",
+     "size": 15,
+     "color": "E8ECF3",
+     "bold": true,
+     "right": false
+    },
+    {
+     "t": "bullets",
+     "y": 74.60000000000001,
+     "x": 24.0,
+     "size": 12,
+     "lead": 8,
+     "rows": [
+      "Build the video corpus around the actual species rather than genus-level stand-ins",
+      "Test on a dataset whose species the video covers better, such as Snapshot Serengeti, where MammalNet supplies 18 of 25 classes"
+     ],
+     "lines": 2,
+     "height_mm": 16.0
+    }
+   ]
+  },
+  {
+   "title": "Demo",
+   "kicker": "18",
+   "el": [
+    {
+     "t": "bullets",
+     "y": 140.60000000000002,
+     "x": 20.0,
+     "size": 13,
+     "lead": 9,
+     "rows": [
+      "**A page that runs with no backend** - features precomputed, cosine done in JavaScript",
+      "Pick your own reference images - k = 1 to 8 - switch between A, C and A' - filter results by image condition",
+      "**Upload your own photo** - the backbone runs in the browser, the image is never sent anywhere",
+      "**Add your own class** - name it, give it images, use it immediately, nothing is trained",
+      "",
+      "What we want a visitor to see for themselves:"
+     ],
+     "lines": 5,
+     "height_mm": 49.04999999999999
+    },
+    {
+     "t": "bullets",
+     "y": 84.60000000000002,
+     "x": 24.0,
+     "size": 12,
+     "lead": 8,
+     "rows": [
+      "Redraw the references repeatedly and watch accuracy swing between 7% and 27%",
+      "Add a class of your own and watch overall accuracy drop - the price of another class"
+     ],
+     "lines": 2,
+     "height_mm": 16.00000000000001
+    }
+   ]
+  }
+ ]
+}

@@ -100,13 +100,123 @@ Paired against A on the same draws. `diff` is C minus A in percentage points;
 | species in the video (all modalities) | 1,800 | 18.5 | 19.1 | +0.61 | 70% |
 | **everything** | 3,300 | 19.1 | 19.4 | +0.23 | 58% |
 | infrared images | 2,046 | 18.0 | 18.0 | -0.05 | 45% |
-| **genus-proxy species** (rabbit, cat) | 600 | 9.1 | 8.4 | **-0.73** | **20%** |
+| **genus-proxy species** (rabbit, cat, coyote) | 900 | 13.0 | 12.3 | **-0.72** | **25%** |
 
-**The species ordering is real: seen +0.61 > unseen +0.13 > proxy -0.73.**
-The video contained dog, deer, squirrel, fox, raccoon and bobcat. Model A saw
-no video at all, so A's split between those groups is pure class difficulty and
-any change is the treatment effect. The effect is ordered by how much video
-each group got.
+**The genus-proxy group is the only group C loses on: seen +0.61, unseen
++0.54, proxy -0.72.** Model A saw no video at all, so A's split between those
+groups is pure class difficulty and any change is the treatment effect. The
+effect is **not** graded by how much video a group got: C gains about equally
+on the six species the video contained and on the two it never showed, and
+loses only where the video supplied a relative of the same genus -- hare for
+cottontail rabbit, wild cats for house cat, **wolf for coyote**.
+
+At k=5 the whole-set result is much firmer: **ALL +0.92 pp, winning 94% of
+200 paired draws**, with unseen +3.26 (91%), seen +1.05 (86%) and proxy -0.90
+(22%).
+
+### But the group means are three classes in a trench coat
+
+Broken down per class at k=5, paired on the same 200 draws, the group story
+does not survive. Only six of eleven classes move at all:
+
+| class | group | diff | won | clips in the video |
+|---|---|---|---|---|
+| **opossum** | **unseen** | **+6.81** | **94%** | 0 |
+| **squirrel** | seen | **+5.62** | **95%** | 113 |
+| **deer** | seen | **+3.10** | **84%** | 111 |
+| dog | seen | +0.03 | 44% | 131 |
+| raccoon | seen | -0.04 | 30% | 49 |
+| skunk | unseen | -0.30 | 40% | 0 |
+| coyote | proxy | -0.54 | 40% | 84 (wolf) |
+| **cat** | **proxy** | **-0.48** | **6%** | 3 (wild cats) |
+| **fox** | seen | **-1.17** | 26% | 83 |
+| **bobcat** | seen | **-1.27** | **14%** | 69 |
+| **rabbit** | **proxy** | **-1.68** | **10%** | 14 (hare) |
+
+**`unseen` +3.26 is opossum alone** (+6.81); its other member, skunk, is
+-0.30. A two-class group with one large mover is not evidence that absence
+from the video helps. Equally, `seen` +1.05 is squirrel and deer; the other
+four seen classes are flat or negative, and two of them (fox, bobcat) are
+among the losers.
+
+**So being in the video does not predict which classes gain.** Nor does
+modality or size: squirrel is 1.3% infrared and deer's animals are the
+largest in the set (median box 23.9% of frame), yet opossum is 98.7%
+infrared with a 1.8% median box, and all three gain. This is the same
+conclusion section 4 reached for the environment axes, now reached per class.
+
+### Why those classes and not others: measured, 10 Dec 2026
+
+The obvious reading -- the video taught it about those animals -- cannot be
+right, because **nothing in this pipeline can learn a species**. Fine-tuning
+used no labels, and a prediction is only "which of 11 prototypes is nearest".
+All fine-tuning can do is move the features; which class then wins is
+geometry.
+
+**1. The model is wildly uncalibrated before anything is fine-tuned.** Over
+200 draws at k=5, with 300 queries per class, a calibrated model would answer
+each class 300 times. Model A answers:
+
+| answers | times | | answers | times |
+|---|---|---|---|---|
+| skunk | **533** | | dog | 207 |
+| coyote | 512 | | deer | 211 |
+| opossum | 432 | | raccoon | 147 |
+| bobcat | 324 | | **cat** | **111** |
+
+**2. The per-class effect is almost entirely a change in how often each
+prototype wins.** Correlating, across the 11 classes, the change in how often
+a class is answered against the change in that class's accuracy gives
+**r = +0.896**. C answers opossum **+61** more times and squirrel +36, and
+bobcat **-32**, rabbit -22, skunk -19 fewer.
+
+So *"bobcat got worse although the video contained bobcat"* is not forgetting.
+Paired on the same draws, **3.0 pp of bobcat's queries moved to the opossum
+prototype**, and the same happens to fox (+4.4 to opossum) and rabbit (+2.6).
+One prototype became a stronger attractor and the classes near it paid for it.
+
+**3. It is not prototype centrality.** Change in how close a prototype sits to
+the centre of the feature cloud correlates only r = +0.25 with how often it is
+picked, and r = -0.08 with accuracy. The usual hubness explanation does not
+fit.
+
+**4. Removing the imbalance removes part of the gain, not all of it.** CL2N --
+subtract the mean feature, then normalise -- cuts the answer-count spread
+roughly in half and shrinks the gain:
+
+| k | L2N | CL2N | gain retained |
+|---|---|---|---|
+| 1 | +0.23 | **+0.36** | more |
+| 5 | **+0.92** | **+0.69** | 75% |
+| 10 | **+1.20** | **+0.73** | 61% |
+
+(CL2N also helps both models outright: A 24.40 -> 26.46 at k=5.) So at k=5 and
+k=10 about a third of C's advantage is prototype balance and the rest is a
+genuine change in the features. At k=1 the gain is small and survives
+centring.
+
+**The honest summary: C's advantage on this metric is real and reproducible,
+but it is a shift in where the decision boundaries fall, not knowledge about
+particular animals -- which is exactly what a label-free objective can
+deliver.** It also explains why the gain refuses to line up with the video's
+species list, with modality, or with animal size.
+
+**What does survive is narrower and still worth reporting:** no genus-proxy
+class gains, and the two whose *only* footage was a different species --
+rabbit (hare, 14 clips) and cat (wild cats, 3 clips) -- are among the most
+reliably damaged, losing in **90% and 94%** of draws. coyote, the proxy with
+84 clips, is flat. Within the proxy group the damage tracks how little real
+footage there was, not proxy status by itself.
+
+> Both group rows were re-measured on **10 Dec 2026**. coyote had been counted
+> as `unseen` since the project's section 5 was written, which was wrong: the
+> clip bundle actually trained on carries **84 `coyote_proxy` clips, and
+> `coyote_proxy` is wolf**, making coyote the largest genus stand-in of the
+> three rather than an absent species. The correction moves `unseen` from
+> +0.13 to +0.54 and leaves `proxy` at -0.72, so it sharpens the finding
+> rather than changing it. Caveat: `unseen` is now two classes pulling
+> opposite ways (opossum +2.4, skunk -1.3), so its +0.54 at 50% of draws is
+> the least robust number here.
 
 **The colour effect in that table is NOT an environment effect -- section 4
 shows it is 93% species confound.** In Caltech Camera Traps the modality is
@@ -225,6 +335,13 @@ run, as change from A:
 | infrared | falls monotonically | **-1.0** |
 | near (large) animals | falls monotonically | **-1.2** |
 | genus-proxy species | falls monotonically | **-2.0** |
+
+The two species-group rows are **pre-regrouping**: they count coyote as
+unseen. Only the best checkpoint has been re-measured since. coyote's own
+paired difference also falls monotonically (-2.06 to -5.08 at k=5 across
+ep2..ep9), so the correction keeps the proxy group both the worst and
+monotone, and leaves `unseen` -- opossum and skunk -- less negative than
+shown.
 
 **Fine-tuning does two things at once, and both grow with training steps: it
 keeps improving the training distribution and keeps degrading everything else.
