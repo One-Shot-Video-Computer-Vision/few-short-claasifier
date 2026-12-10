@@ -399,7 +399,15 @@ h1{font-size:var(--fs-display);margin:26px 0 6px;font-weight:600;
 .dhead{display:flex;align-items:flex-start;justify-content:space-between;
   gap:12px;margin:0 0 4px}
 .dhead h3{margin:0}
-.dhead>button{flex:0 0 auto}
+/* A cross, not the word.  The word still has to exist for a screen reader and
+   for the tooltip, which is what aria-label and title are for: a button whose
+   only content is a glyph is announced as "multiplication sign" without them.
+   44px is the smallest comfortable touch target, so the hit area is padded out
+   past the 30px circle on a phone. */
+.dhead>button{flex:0 0 auto;width:30px;height:30px;padding:0;border-radius:50%;
+  font-size:1.1rem;line-height:1;display:flex;align-items:center;
+  justify-content:center;position:relative}
+.dhead>button::after{content:"";position:absolute;inset:-7px}
 
 .seg{display:flex;background:var(--panel2);border:1px solid var(--line);
   border-radius:999px;padding:3px;gap:2px}
@@ -690,7 +698,7 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
 <dialog id="pick"></dialog>
 <dialog id="mine">
   <div class="dhead"><h3>Teach it a new animal</h3>
-    <button id="mclose">Close</button></div>
+    <button id="mclose" aria-label="Close" title="Close">×</button></div>
   <p class="note" style="margin:0 0 12px">
     Give it a name, choose one or more photos, and the model can answer with it
     immediately — <b style="color:var(--ink)">without being trained</b>. That is the whole
@@ -716,7 +724,7 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
 </dialog>
 <dialog id="up">
   <div class="dhead"><h3>Upload a photo of your own</h3>
-    <button id="upclose">Close</button></div>
+    <button id="upclose" aria-label="Close" title="Close">×</button></div>
   <p class="note" style="margin:0 0 12px">
     Choose a photo of an animal and the model compares it against the example photos you
     picked above. It all runs inside your browser;
@@ -1096,7 +1104,7 @@ function openPicker(cls){
       +(on?`<div class="cap">✓ using this</div>`:"")+`</div>`;
   }
   d.innerHTML=`<div class="dhead"><h3>${D.thai[ci]}</h3>`
-    +`<button data-close>Close</button></div>`
+    +`<button data-close aria-label="Close" title="Close">×</button></div>`
     +`<p class="note" style="margin:0 0 12px">Tap a photo to use it or drop it · at least one must stay `
     +`<b style="color:var(--ink)">using ${refmode==="match"
         ? `${selBy.rgb[cls].length} daytime and ${selBy.ir[cls].length} night`
@@ -1555,7 +1563,8 @@ fetch("data.json").then(r=>{
   document.getElementById("about").onclick=()=>{
     const d=document.getElementById("dlg");
     d.innerHTML=`<div class="dhead"><h3>The models compared</h3>`
-      +`<button onclick="document.getElementById('dlg').close()">Close</button></div>`
+      +`<button onclick="document.getElementById('dlg').close()" aria-label="Close" `
+      +`title="Close">×</button></div>`
       +`
       <p class="note">All three are the same ViT-S/16 and differ only in how they were
       trained. <b style="color:var(--ink)">No classifier is trained</b>: a prediction is
