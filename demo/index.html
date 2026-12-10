@@ -208,6 +208,11 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
   font-family:"IBM Plex Mono",monospace}
 .cm .c.d{outline:1px solid var(--acc);outline-offset:-1px}
 
+/* In match mode a class has two references, one of each kind, so its card
+   shows both: the page picks whichever matches the photo it is looking at. */
+.pair{display:flex;gap:2px}
+.pair>span{flex:1 1 0;min-width:0}
+
 /* The matrix is a fixed ~380px block now, so the width beside it was going
    spare while the per-animal gauge sat above in two ragged rows of cards.
    Side by side the two read as one answer at two levels of detail: how often
@@ -295,6 +300,9 @@ dialog h3{margin:0 0 10px;font-size:1.05rem;font-weight:600}
       <div class="seg" id="models"></div>
       <div class="note" id="mdesc" style="margin-top:2px"></div></div>
     <div class="tool"><span class="lbl">Example photos shown per animal</span><div class="seg" id="ks"></div></div>
+    <div class="tool" style="flex:1 1 300px"><span class="lbl">Which example it compares against</span>
+      <div class="seg" id="refmode"></div>
+      <div class="note" id="refmodenote" style="margin-top:2px"></div></div>
     <div class="tool"><span class="lbl">Which animals it may answer with</span><div class="seg" id="grp"></div></div>
     <div class="tool"><span class="lbl">Change the examples</span><div class="row">
       <button id="shuffle">Pick different ones</button>
@@ -411,6 +419,29 @@ const GROUPS = [
   ["unseen", "Never in the video", "the 2 animals the video never shows at all"],
 ];
 let D=null, F={}, sel={}, model=MODELS[0], filt="all", K=1, openCls=null, grp="all";
+// refmode "any": one reference set, used for every query, which is what the
+// page did until now.  "match": two sets, one of each modality, and a query is
+// compared against the set of its own kind -- a classmate asked for this, on
+// the reasonable thought that over half of all comparisons currently cross the
+// colour/infrared boundary.
+let refmode="any";
+let selBy={rgb:{}, ir:{}}, shortOf=[];
+
+// Switching to match mode makes the headline jump, and the jump is NOT the
+// effect of matching.  Both modes show ONE choice of examples, and this page's
+// K=1 choice happens to be a lucky one for match and an unlucky one for any.
+// Over 200 random choices, scored on the same draws, matching is 0.8 pp WORSE
+// for A, 0.8 for C and 0.6 for A', winning 44-46% of them.  The one thing it
+// does reliably is steady the result: the spread over choices falls from
+// +-3.8 to +-3.4.  So the mode has to carry that number, or a visitor reads a
+// 9-point win off a coin flip.
+const MATCH_CAVEAT =
+  ` <b style="color:var(--bad)">Do not read the jump as the effect:</b> both `
+  + `modes show one choice of examples. Over 200 random choices matching is `
+  + `<b style="color:var(--ink)">0.8 points worse</b> and wins 44% of them, `
+  + `for all three models — what it does do is steady the answer (spread `
+  + `±3.8 → ±3.4). Press <b style="color:var(--ink)">Pick different ones</b> `
+  + `a few times and watch.`;
 // animals the visitor switched off by hand, on top of whichever group is chosen
 let dropped = new Set();
 
@@ -450,8 +481,8 @@ function vec(i){
 // Mean of the chosen unit vectors, re-normalised. This is exactly what
 // cvdora/oneshot.py prototypes_from() does, so k>1 here is the same few-shot
 // prototype the report measures, not a different recipe.
-function proto(cls){
-  const d=D.dim, m=new Float32Array(d), ks=sel[cls];
+function protoFrom(cls, ks){
+  const d=D.dim, m=new Float32Array(d);
   for(const k of ks){ const v=vec(idxOf(cls,k)); for(let j=0;j<d;j++) m[j]+=v[j]; }
   let n=0;
   for(let j=0;j<d;j++){ m[j]/=ks.length; n+=m[j]*m[j]; }
@@ -459,14 +490,44 @@ function proto(cls){
   for(let j=0;j<d;j++) m[j]/=n;
   return m;
 }
+function proto(cls){ return protoFrom(cls, sel[cls]); }
+
+// The tiles of one class that are of one kind, up to k of them.
+function tilesOf(cls, wantIR, k){
+  const got=[];
+  for(let t=0;t<D.n_ref && got.length<k;t++)
+    if(!!D.items[idxOf(cls,t)].ir === wantIR) got.push(t);
+  return got;
+}
+
+// Fill both reference sets, and remember which classes could not supply K.
+// This is the part of the request that cannot be honoured as asked: in this
+// pool raccoon has ONE daytime photo and opossum two, while squirrel has seven
+// night ones, so "K of each kind, the same K for every animal" caps at K=1.
+// Rather than cap the whole page at 1, a class short of K uses what it has and
+// the page says which ones and how many.
+function fillByMod(){
+  shortOf=[];
+  D.classes.forEach((c,ci)=>{
+    ["rgb","ir"].forEach(m=>{
+      const got=tilesOf(c, m==="ir", K);
+      selBy[m][c] = got.length ? got : sel[c].slice(0,1);
+      if(got.length < K) shortOf.push([D.thai[ci], m, got.length]);
+    });
+  });
+}
 
 function classify(){
   const d=D.dim, cs=active().concat(mine());
-  const protos=cs.map(protoOf);
+  // in match mode two prototype sets, and a query meets the one of its own kind
+  const sets = refmode==="match"
+    ? {rgb: cs.map(c=>protoOf(c,"rgb")), ir: cs.map(c=>protoOf(c,"ir"))}
+    : {any: cs.map(c=>protoOf(c))};
   const qs=D.queries.filter(q=>active().includes(q.cls));
   let ok=0; const res=[];
   for(const q of qs){
     const v=vec(q.i);
+    const protos = refmode==="match" ? sets[q.ir?"ir":"rgb"] : sets.any;
     let best=0,bs=-2;
     for(let m=0;m<protos.length;m++){const s=cosDot(v,protos[m],d);if(s>bs){bs=s;best=m;}}
     const pred=cs[best], good=pred===q.cls;
@@ -477,6 +538,12 @@ function classify(){
 }
 
 function kLabel(){
+  if(refmode==="match"){
+    const ns=[];
+    D.classes.forEach(c=>["rgb","ir"].forEach(m=>ns.push(selBy[m][c].length)));
+    const lo=Math.min(...ns), hi=Math.max(...ns);
+    return lo===hi ? `${lo} of each kind` : `${lo}\u2013${hi} of each kind`;
+  }
   const ns=[...new Set(D.classes.map(c=>sel[c].length))];
   return ns.length===1
     ? `${ns[0]} example photo${ns[0] > 1 ? "s" : ""} each`
@@ -504,6 +571,34 @@ function render(){
   document.querySelectorAll("[data-g]").forEach(b=>{
     b.className = (b.dataset.g===grp) ? "on" : "";
   });
+  document.querySelectorAll("[data-r]").forEach(b=>{
+    b.className = (b.dataset.r===refmode) ? "on" : "";
+  });
+  // Forcing every reference to one kind is a different question from matching
+  // each query to its own kind, and in match mode it would do nothing, so say
+  // so rather than leave two buttons that look live and are not.
+  ["allcolour","allir"].forEach(id=>{
+    const b=document.getElementById(id);
+    if(b){ b.disabled = refmode==="match";
+           b.title = refmode==="match"
+             ? "Not in this mode: each query already meets an example of its own kind"
+             : ""; }
+  });
+  document.getElementById("refmodenote").innerHTML = refmode==="any"
+    ? `One set of examples answers every photo. <b style="color:var(--ink)">About `
+      + `half of all comparisons therefore cross the colour/infrared line</b> — `
+      + `references are 56% infrared here, queries 59%.`
+    : (shortOf.length
+       ? `Each photo meets an example of its own kind. `
+         + `<b style="color:var(--bad)">${shortOf.length} of ${2*D.classes.length} `
+         + `sets could not supply ${K}</b>: `
+         + shortOf.slice(0,4).map(([nm,m,got])=>
+             `${nm} has ${got} ${m==="ir"?"night":"daytime"}`).join(", ")
+         + (shortOf.length>4 ? ` and ${shortOf.length-4} more` : "")
+         + ` — those use what they have, so K is not equal everywhere.`
+         + MATCH_CAVEAT
+       : `Each photo meets an example of its own kind, ${K} of each, every `
+         + `animal the same.` + MATCH_CAVEAT);
   const inGroup = grp==="all" ? D.classes
                 : D.classes.filter((c,i)=>D.group[i]===grp);
   const liveSet = new Set(cs);
@@ -594,6 +689,17 @@ function render(){
       el.onclick=()=>{renderMine();document.getElementById("mine").showModal();};
       refs.appendChild(el); return;
     }
+    if(refmode==="match"){
+      const kr=selBy.rgb[c], ki=selBy.ir[c];
+      el.innerHTML=`<div style="position:relative"><span class="pair">`
+        +`<span class="tile" style="${tileStyle(c,kr[0])}"></span>`
+        +`<span class="tile" style="${tileStyle(c,ki[0])}"></span></span>`
+        +`<span class="badge">day ×${kr.length}</span>`
+        +`<span class="badge" style="left:auto;right:5px;color:var(--acc)">IR ×${ki.length}</span>`
+        +`</div><div class="nm"><b>${D.thai[ci]}</b>whichever matches the photo</div>`;
+      el.onclick=()=>openPicker(c);
+      refs.appendChild(el); return;
+    }
     const ks=sel[c], it=D.items[idxOf(c,ks[0])];
     el.innerHTML=`<div style="position:relative"><span class="tile" style="${tileStyle(c,ks[0])}"></span>`
       +(it.ir?`<span class="badge" style="color:var(--acc)">IR</span>`:"")
@@ -668,6 +774,7 @@ function setK(k){
   D.classes.forEach(c=>{
     sel[c]=Array.from({length:Math.min(k,D.n_ref)},(_,i)=>i);
   });
+  fillByMod();
   note("");
   render();
 }
@@ -680,16 +787,29 @@ function shuffle(){
       [idx[i],idx[j]]=[idx[j],idx[i]];
     }
     sel[c]=idx.slice(0,Math.min(K,D.n_ref)).sort((a,b)=>a-b);
+    // and a fresh draw within each kind, so "Pick different ones" means the
+    // same thing in match mode as it does in any mode
+    ["rgb","ir"].forEach(m=>{
+      const of=idx.filter(t=>(!!D.items[idxOf(c,t)].ir) === (m==="ir"));
+      selBy[m][c] = of.length ? of.slice(0,Math.min(K,of.length)).sort((a,b)=>a-b)
+                              : sel[c].slice(0,1);
+    });
   });
   note("");
   render();
 }
 
-// Pick every species' reference images of one modality. The infrared case is
-// the condition the measurement singles out: across src/'s E3, C beats A by
-// +0.6 and +0.5 pp when the reference is infrared and loses by 0.7 and 0.9
-// when it is a daytime photo. So this button is not decoration -- it is the
-// experiment, in a form a visitor can run.
+// Pick every species' reference images of one modality.  This is not
+// decoration: it is the experiment, in a form a visitor can run.
+//
+// The note used to say that night references are "the one situation where C
+// does better than A" and that on daytime references A wins by 0.7.  That came
+// from src/'s E3, which drops four classes and samples its own episodes.  On
+// THIS page's eleven classes, 200 paired draws, C is ahead with either kind:
+// daytime references +0.42 pp (64% of draws), night references +0.80 pp (74%).
+// What replicates across both measurements is the ORDERING -- C's lead is
+// bigger when the reference is infrared -- not the sign on daytime, so the
+// note now says only the part that holds.
 function allOf(wantIR){
   const none=[];
   D.classes.forEach((c,ci)=>{
@@ -704,11 +824,15 @@ function allOf(wantIR){
     ? `⚠ There is no ${kind} photo of <b style="color:var(--ink)">${none.join(" or ")}</b> `
       +`to offer, so it kept the one it had`
     : (wantIR
-       ? `Every example is now a night shot — <b style="color:var(--ink)">the one `
-         +`situation where C does better than A</b> (+0.6 points, measured). Switch models `
-         +`and watch.`
-       : `Every example is now a daytime shot — here <b style="color:var(--ink)">A does `
-         +`better than C</b> (0.7 points)`));
+       ? `Every example is now a night shot. A flash-lit animal fills more of the `
+         +`frame than a daytime one does, and on the same queries this is the `
+         +`<b style="color:var(--ink)">better kind of example for both models</b> — `
+         +`and where <b style="color:var(--acc)">C's lead over A is largest</b> `
+         +`(+0.8 points, 74% of 200 draws, against +0.4 and 64% on daytime). `
+         +`Switch models and watch.`
+       : `Every example is now a daytime shot — the <b style="color:var(--ink)">worse `
+         +`kind of example</b>: about 2 points below night shots for both models, `
+         +`on the very same queries`));
 }
 const allColour = () => allOf(false);
 const allIR     = () => allOf(true);
@@ -740,9 +864,12 @@ function saveCustom(){
 }
 function mine(){ return Object.keys(CUSTOM[model] || {}); }
 
-function protoOf(c){
+// mod is "rgb" or "ir" in match mode, undefined otherwise.  A class the
+// visitor taught has one vector and no modality, so it ignores mod.
+function protoOf(c, mod){
   const m = CUSTOM[model] || {};
-  if (!(c in m)) return proto(c);
+  if (!(c in m))
+    return (refmode==="match" && mod) ? protoFrom(c, selBy[mod][c]) : proto(c);
   const q = m[c].f, v = new Float32Array(q.length);
   let n = 0;
   for (let i = 0; i < q.length; i++){ v[i] = q[i] / 127; n += v[i] * v[i]; }
@@ -797,6 +924,26 @@ async function session(m){
   SESS[m] = await ort.InferenceSession.create(buf,
                                               {executionProviders:["wasm"]});
   return SESS[m];
+}
+
+// Is this photo infrared?  Exactly scripts/tag_ir.py's rule -- the 99th
+// percentile of the per-pixel channel spread, not the mean, because a JPEG's
+// chroma noise and a coloured timestamp banner put a few coloured pixels in an
+// otherwise grey frame.  Needed so that in match mode an uploaded photo meets
+// the reference set of its own kind, the same as every query on the page.
+function isIR(img){
+  const w=64, h=48, c=document.createElement("canvas");
+  c.width=w; c.height=h;
+  const ctx=c.getContext("2d");
+  ctx.imageSmoothingEnabled=true; ctx.imageSmoothingQuality="high";
+  ctx.drawImage(img,0,0,w,h);
+  const px=ctx.getImageData(0,0,w,h).data, sp=new Array(w*h);
+  for(let i=0;i<w*h;i++){
+    const r=px[i*4], g=px[i*4+1], b=px[i*4+2];
+    sp[i]=Math.max(r,g,b)-Math.min(r,g,b);
+  }
+  sp.sort((a,b)=>a-b);
+  return sp[Math.min(sp.length-1, Math.floor(0.99*sp.length))] <= 8;
 }
 
 // person 4's transform: squash to 224x224 -- no crop -- then ImageNet stats.
@@ -909,10 +1056,14 @@ async function classifyUpload(file){
   for (let i = 0; i < v.length; i++) v[i] /= n;
 
   const cs = active().concat(mine());
-  const scored = cs.map(c => ({c, s: cosDot(v, protoOf(c), D.dim)}))
+  const mod = refmode==="match" ? (isIR(img) ? "ir" : "rgb") : null;
+  const scored = cs.map(c => ({c, s: cosDot(v, protoOf(c, mod), D.dim)}))
                    .sort((a, b) => b.s - a.s);
   upnote(`Done in ${Math.round(performance.now() - t0)} ms · `
-         + `compared against your chosen references (${kLabel()}, model ${model})`);
+         + `compared against your chosen references (${kLabel()}, model ${model})`
+         + (mod ? ` · it read your photo as <b style="color:var(--ink)">`
+                  + `${mod==="ir" ? "infrared" : "colour"}</b>, so it used the `
+                  + `${mod==="ir" ? "night" : "daytime"} examples` : ""));
   const th = labelOf;
   document.getElementById("upres").innerHTML =
     `<div class="row" style="align-items:flex-start;gap:16px">`
@@ -991,6 +1142,13 @@ fetch("data.json").then(r=>{
     b.textContent=k; b.dataset.k=k;
     b.onclick=()=>setK(k);
     kb.appendChild(b);
+  });
+  const rm=document.getElementById("refmode");
+  [["any","Any photo"],["match","Match the photo"]].forEach(([v,label])=>{
+    const b=document.createElement("button");
+    b.textContent=label; b.dataset.r=v;
+    b.onclick=()=>{refmode=v; fillByMod(); note(""); render();};
+    rm.appendChild(b);
   });
   document.getElementById("shuffle").onclick=shuffle;
   document.getElementById("allcolour").onclick=allColour;
