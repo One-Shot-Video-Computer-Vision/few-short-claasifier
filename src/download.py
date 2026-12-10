@@ -45,6 +45,8 @@ def main():
     print({s: sum(r == s for r in results.values()) for s in ("downloaded", "skipped")}, f"failed: {len(failed)}")
     for f, r in list(failed.items())[:10]:
         print(" ", f, r)
+    if failed:
+        raise SystemExit(f"{len(failed)} images failed; run again to retry them")
 
 
 if __name__ == "__main__":

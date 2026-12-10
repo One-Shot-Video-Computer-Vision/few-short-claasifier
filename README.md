@@ -99,6 +99,32 @@ $PY src/classify.py --images my_test.csv --ext A --crop              # cut to th
 - The script also prints accuracy split by day/night and near/far.
 - `--crop` uses the CCT box of each image. Images without a box (not from CCT) stay whole.
 
+### E. Rerun everything on a Colab A100 (for the evaluation)
+
+`run_all.sh` does the whole chain in one go: packages, weights, CCT metadata, images, features of
+the best 4 models (A, V2S, V2B, BIO2) on the whole image and the animal crop, E1–E4, t-SNE,
+nearest neighbours, and a zip of the results.
+
+1. **Weights (optional, 2.1 GB):** upload the `fsc_weights` folder to Google Drive as
+   `MyDrive/fsc_weights`. It holds `dino_deitsmall16_pretrain.pth` (A),
+   `dinov2_vits14_pretrain.pth` (V2S), `dinov2_vitb14_pretrain.pth` (V2B) and `bioclip-2/` (BIO2).
+   The script checks every file against `weights.sha256`. Without the folder, the same files
+   download from their official sources.
+2. **Colab:** Runtime → Change runtime type → A100 GPU, then run this cell:
+   ```python
+   from google.colab import drive; drive.mount('/content/drive')
+   !test -d /content/fsc || git clone -q https://github.com/One-Shot-Video-Computer-Vision/few-short-claasifier.git /content/fsc
+   !cd /content/fsc && WEIGHTS=/content/drive/MyDrive/fsc_weights bash run_all.sh
+   from google.colab import files; files.download('/content/fsc/task3_results.zip')
+   ```
+3. **Output:** `task3_results.zip` with `runs/main/results/` (summary, per-class, top-5 predictions
+   per test image, neighbours, t-SNE, prototype banks), `images.csv` and `episodes.json`.
+
+- Finished steps are skipped, so if the cell stops, run it again in the same runtime. A new runtime
+  starts from an empty disk.
+- `EXTS="A V2B"` picks other models; any ID from the Extractors table works.
+- Numbers can differ from REPORT.md in the last decimal: GPU and Mac arithmetic round differently.
+
 ## Setup
 
 Use Python 3.10 or newer. On Apple Silicon, use a native arm64 Python such as Homebrew's: an x86

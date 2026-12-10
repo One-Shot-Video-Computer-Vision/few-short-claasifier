@@ -6,3 +6,4 @@ checkpoints/
 runs/*/features/
 runs/smoke/
 .DS_Store
+task3_results.zip

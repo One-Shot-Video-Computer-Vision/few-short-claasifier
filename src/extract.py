@@ -11,8 +11,13 @@ on each side) and the features are saved as extractor "<ID>_crop".
     python src/extract.py --ext A
     python src/extract.py --ext A --crop
     python src/extract.py --ext B --ckpt checkpoints/dora_venice_100ep.pth
+
+Pretrained weights download on first use. To use a saved copy instead (e.g. from Google Drive),
+put the files in checkpoints/: the torch.hub .pth files of HUB_FILES, and open_clip models as
+folders named in OPEN_CLIP_DIRS (open_clip_config.json + weights). weights.sha256 lists them.
 """
 import argparse
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -23,7 +28,7 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 from tqdm import tqdm
 
-from common import CROP, CROP_MARGIN, EXTRACTORS, IMAGES, ext_name, feat_path, l2n, load_index
+from common import CHECKPOINTS, CROP, CROP_MARGIN, EXTRACTORS, IMAGES, ext_name, feat_path, l2n, load_index
 
 VIT_FROM_CHECKPOINT = {"B", "B300", "C", "D"}
 OPEN_CLIP = {  # ID: (architecture, pretrained tag or hf-hub name)
@@ -32,6 +37,32 @@ OPEN_CLIP = {  # ID: (architecture, pretrained tag or hf-hub name)
     "BIO2": ("hf-hub:imageomics/bioclip-2", None),
 }
 IMAGENET_NORM = ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
+
+# Saved weights in checkpoints/ that replace a download: torch.hub file names, open_clip folders.
+HUB_FILES = {"R2": "dino_resnet50_pretrain.pth", "A": "dino_deitsmall16_pretrain.pth",
+             "V2S": "dinov2_vits14_pretrain.pth", "V2B": "dinov2_vitb14_pretrain.pth"}
+OPEN_CLIP_DIRS = {"BIO": "bioclip", "BIO2": "bioclip-2"}
+
+
+def use_saved_hub_weights(ext):
+    """If checkpoints/ holds this model's torch.hub file, link it into the hub cache so it isn't downloaded."""
+    saved = CHECKPOINTS / HUB_FILES.get(ext, "-")
+    if not saved.is_file():
+        return
+    cache = Path(torch.hub.get_dir()) / "checkpoints" / saved.name
+    if not cache.exists():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.symlink_to(saved.resolve())
+    print(f"weights: {saved}" if cache.samefile(saved) else f"weights: {cache} (already cached)")
+
+
+def open_clip_source(ext):
+    """(architecture, pretrained tag), using a saved folder in checkpoints/ when there is one."""
+    saved = CHECKPOINTS / OPEN_CLIP_DIRS.get(ext, "-")
+    if (saved / "open_clip_config.json").is_file():
+        print(f"weights: {saved}")
+        return f"local-dir:{saved}", None
+    return OPEN_CLIP[ext]
 
 
 def torch_tf(norm=IMAGENET_NORM):
@@ -107,6 +138,7 @@ def load_vit_checkpoint(model, path):
 
 def build_model(ext, ckpt):
     hub = "facebookresearch/dino:main"
+    use_saved_hub_weights(ext)
     if ext == "R1":
         m = tvm.resnet50(weights=tvm.ResNet50_Weights.IMAGENET1K_V2)
         m.fc = torch.nn.Identity()  # 2048-d pooled feature, not class scores
@@ -123,7 +155,7 @@ def build_model(ext, ckpt):
         name = {"V2S": "dinov2_vits14", "V2B": "dinov2_vitb14"}[ext]
         m = torch.hub.load("facebookresearch/dinov2", name, trust_repo=True)
     elif ext in OPEN_CLIP:
-        m = ClipImage(*OPEN_CLIP[ext])
+        m = ClipImage(*open_clip_source(ext))
     else:
         raise SystemExit(f"unknown extractor {ext}")
     return m.eval()
@@ -133,7 +165,7 @@ def load_extractor(ext, ckpt=None):
     """Returns (model, device). The model is None for HOG, which needs no network."""
     if ext == "H":
         return None, "cpu"
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
     return build_model(ext, ckpt).to(device), device
 
 
@@ -142,10 +174,11 @@ def extract_paths(paths, model, device, batch=32, workers=4, desc="extract", box
     """L2-normalized features for a list of image paths, in the same order (cut to `boxes` if given)."""
     is_hog = model is None
     tf = hog_tf if is_hog else torch_tf(getattr(model, "input_norm", IMAGENET_NORM))
-    loader = DataLoader(Images(paths, tf, boxes), batch_size=batch, num_workers=workers)
+    loader = DataLoader(Images(paths, tf, boxes), batch_size=batch, num_workers=workers,
+                        pin_memory=device == "cuda")
     feats = []
     for x in tqdm(loader, desc=desc):
-        feats.append(x.numpy() if is_hog else model(x.to(device)).float().cpu().numpy())
+        feats.append(x.numpy() if is_hog else model(x.to(device, non_blocking=True)).float().cpu().numpy())
     return l2n(np.concatenate(feats)).astype(np.float32)
 
 
